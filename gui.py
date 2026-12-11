@@ -1527,10 +1527,8 @@ def _scale_cfg_inplace(cfg: dict, p: float) -> None:
     ch["y"] *= p
     ch["scale"] *= p
     m = cfg["mouth"]
-    m["anchor_x"] *= p
-    m["anchor_y"] *= p
-    for k, v in (m.get("offsets") or {}).items():
-        m["offsets"][k] = [v[0] * p, v[1] * p]
+    # 嘴巴锚点 / 逐口型偏移都是「图片坐标」，渲染时再乘立绘缩放，
+    # 所以这里不能跟着画布一起缩 —— 缩了预览会和成片错位（嘴跑到别处）。
     e = cfg["eyes"]
     e["anchor_x"] *= p
     e["anchor_y"] *= p

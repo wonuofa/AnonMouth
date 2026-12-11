@@ -1079,10 +1079,10 @@ def mouthbox(t: float, w: int = 900):
 
 
 def nudge_anchor(dx: float, dy: float):
-    """拖动嘴巴：dx/dy 是「预览画面上的像素」，内部换算成配置坐标。
+    """拖动嘴巴：dx/dy 是「预览画面上的像素」，内部换算成图片坐标。
 
-    渲染时嘴巴位置会再乘一次角色缩放（face_point），所以要除掉这一层，
-    否则拖 100px 只走 30px，手感像拖不动。
+    嘴巴锚点是图片坐标（0~图片宽/高），渲染时乘立绘缩放得到画布位置，
+    所以这里只需要除掉立绘缩放这一层：拖多少画布像素，就换算成多少图片像素。
     """
     cfg = PREVIEW.get("cfg")
     if not cfg:
@@ -1090,26 +1090,19 @@ def nudge_anchor(dx: float, dy: float):
     if not cfg:
         return {"ok": False, "error": "预览还没准备好"}
     s_char = float(cfg["character"].get("scale", 1.0) or 1.0)
-    canvas_dx = float(dx) / max(s_char, 1e-6)
-    canvas_dy = float(dy) / max(s_char, 1e-6)
+    d_img_x = float(dx) / max(s_char, 1e-6)
+    d_img_y = float(dy) / max(s_char, 1e-6)
     mouth = cfg["mouth"]
-    mouth["anchor_x"] = float(mouth.get("anchor_x", 0)) + canvas_dx
-    mouth["anchor_y"] = float(mouth.get("anchor_y", 0)) + canvas_dy
+    mouth["anchor_x"] = float(mouth.get("anchor_x", 0)) + d_img_x
+    mouth["anchor_y"] = float(mouth.get("anchor_y", 0)) + d_img_y
 
-    iw = max(1, _image_size()[0])
-    p_scale = float(cfg["canvas"]["width"]) / iw
-    if STATE["anchor"]:
-        cur = STATE["anchor"]
-    else:
-        cur = (float(mouth["anchor_x"]) / max(p_scale, 1e-6),
-               float(mouth["anchor_y"]) / max(p_scale, 1e-6))
-    drifted = (float(cur[0]) + canvas_dx / max(p_scale, 1e-6),
-               float(cur[1]) + canvas_dy / max(p_scale, 1e-6))
+    cur = STATE["anchor"] or (float(mouth["anchor_x"]), float(mouth["anchor_y"]))
+    drifted = (float(cur[0]) + d_img_x, float(cur[1]) + d_img_y)
     clamped, fixed = _clamp_anchor(drifted, STATE["spec"])
     STATE["anchor"] = [clamped[0], clamped[1]] if clamped else None
     if clamped:
-        mouth["anchor_x"] = float(clamped[0]) * p_scale
-        mouth["anchor_y"] = float(clamped[1]) * p_scale
+        mouth["anchor_x"] = float(clamped[0])
+        mouth["anchor_y"] = float(clamped[1])
     return {"ok": True, "anchor": STATE["anchor"], "clamped": bool(fixed)}
 
 

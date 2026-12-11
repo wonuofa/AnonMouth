@@ -785,7 +785,8 @@ def tint_rgba(img: Image.Image, k: float,
 # ============================================================================
 
 # 合成方案中的一个图层：(缓存键, 源图, 中心x, 中心y, 目标宽, 目标高, 是否左右镜像)
-Sprite = tuple[str, Image.Image, float, float, int, int, bool]
+Sprite = tuple[str, Image.Image, float, float, int, int, bool,
+               tuple[float, float] | None]
 
 
 def plan_frame(
@@ -909,27 +910,37 @@ def plan_frame(
 
     # 脚底基准线：固定地面时用"无呼吸"的基础缩放计算，保证呼吸时脚也不动
     bottom = cy + char_h * (s_base if ground else s) / 2.0
-    layout_bottom = cy + char_h / 2.0    # 脚底在"未缩放布局"里的 y 坐标
 
-    # 面部特征点跟随立绘变换：默认以立绘中心为基准；固定地面时以脚底为基准。
-    # 陀螺转镜像时，嘴/眼的水平位置绕 cx 同步翻转，不许脱节。
+    # 嘴巴锚点是「图片坐标」（0~图片宽/高），必须按图片尺寸换算，
+    # 不能拿画布中心 cx/cy 当基准：预览会按比例缩小画布（_scale_cfg_inplace），
+    # 那时画布中心 ≠ 图片中心，用画布坐标算会让预览和成片的嘴位对不上。
+    char_w = assets.character.width
     xdir = -1.0 if spin_flip else 1.0
-    if ground:
-        def face_point(ax: float, ay: float) -> tuple[float, float]:
+
+    def mouth_point(ax: float, ay: float) -> tuple[float, float]:
+        rx = cx + (ax - char_w / 2.0) * sx * xdir
+        if ground:
+            ry = bottom + dy + (ay - char_h) * sy
+        else:
+            ry = cy + dy + (ay - char_h / 2.0) * sy
+        return rx, ry
+
+    # 眼睛贴图（可选）仍按画布坐标：它的锚点在 build_config 里就是按画布写的
+    def face_point(ax: float, ay: float) -> tuple[float, float]:
+        if ground:
             rx = cx + (ax - cx) * sx * xdir
-            ry = bottom + dy + (ay - layout_bottom) * sy
+            ry = bottom + dy + (ay - (cy + char_h / 2.0)) * sy
             return rx, ry
-    else:
-        def face_point(ax: float, ay: float) -> tuple[float, float]:
-            rx = cx + (ax - cx) * sx * xdir
-            ry = (ay - cy) * sy + cy + dy
-            return rx, ry
+        rx = cx + (ax - cx) * sx * xdir
+        ry = (ay - cy) * sy + cy + dy
+        return rx, ry
 
     def sprite(key: str, img: Image.Image, wscale: float, hscale: float,
-               px: float, py: float, flip: bool = False) -> Sprite:
+               px: float, py: float, flip: bool = False,
+               fsize: tuple[float, float] | None = None) -> Sprite:
         w = max(1, round(img.width * wscale))
         h = max(1, round(img.height * hscale))
-        return (key, img, px, py, w, h, flip)
+        return (key, img, px, py, w, h, flip, fsize)
 
     sprites: list[Sprite] = []
 
@@ -1004,15 +1015,18 @@ def plan_frame(
         if _drag:      # 拖动调位置期间：直接跟鼠标，不做动作变换
             mx, my = float(_drag[0]), float(_drag[1])
         else:
-            mx, my = face_point(mouth_cfg["anchor_x"], mouth_cfg["anchor_y"])
+            mx, my = mouth_point(mouth_cfg["anchor_x"], mouth_cfg["anchor_y"])
         offset = mouth_cfg.get("offsets", {}).get(shape, [0, 0])
         # 嘴可以单独镜像：和整体转向（spin_flip）叠加时用异或
         mouth_flip = bool(spin_flip) ^ bool(mouth_cfg.get("mirror", False))
         # key 带角度：缓存（CPU 缩放 / GPU 纹理）才能区分不同角度
         _mkey = f"mouth:{shape}" if abs(_rot) <= 0.01 else f"mouth:{shape}@{round(_rot, 1)}"
+        # 嘴的浮点尺寸单独带一份：嘴巴只有几十像素，按整数取整时
+        # 脸拉伸 2% 只换来 0.5px，会「脸在动、嘴不动」。CPU 合成用它做亚像素。
         sprites.append(sprite(_mkey, _mimg, msx, msy,
                               mx + offset[0] * sx * xdir, my + offset[1] * sy,
-                              mouth_flip))
+                              mouth_flip,
+                              fsize=(_mimg.width * msx, _mimg.height * msy)))
 
     # ---- 眨眼 ----
     # 已有「闭眼立绘」时，眨眼完全由整图切换完成，不能再叠一张闭眼贴图
@@ -1031,6 +1045,47 @@ def plan_frame(
     return bg, sprites
 
 
+def _paste_subpixel(frame: Image.Image, img: Image.Image, flip: bool,
+                    px: float, py: float, wf: float, hf: float,
+                    resample) -> None:
+    """按「浮点尺寸 + 浮点位置」把一张小图贴到画布上（真亚像素）。
+
+    嘴巴只有几十像素宽：按整数尺寸贴时，脸拉伸 2% 只换来 0.5px，
+    取整后常常一帧都不变 —— 看起来就是「嘴跟不上脸的形变」。
+    这里用 AFFINE 变换把源图直接采样到目标区域，尺寸和位置都带小数，
+    小图也能跟着大盘连续变化（代价是这一张小图每帧多一次变换）。
+    """
+    cw, ch = frame.size
+    wf = max(1.0, float(wf))
+    hf = max(1.0, float(hf))
+    w = max(1, int(round(wf)))
+    h = max(1, int(round(hf)))
+    lx = float(px) - wf / 2.0
+    ty = float(py) - hf / 2.0
+    if lx > cw or ty > ch or lx + wf < 0 or ty + hf < 0:
+        return
+    x0 = int(math.floor(lx))
+    y0 = int(math.floor(ty))
+    # 目标区域多留 2px，保证边缘取样不越界
+    out_w = min(cw - x0, w + 2) if x0 >= 0 else w + 2 + x0
+    out_h = min(ch - y0, h + 2) if y0 >= 0 else h + 2 + y0
+    if out_w <= 0 or out_h <= 0:
+        return
+    src = img.transpose(Image.FLIP_LEFT_RIGHT) if flip else img
+    a = src.width / wf
+    d = src.height / hf
+    offx = (lx - x0) * a
+    offy = (ty - y0) * d
+    if x0 < 0:
+        offx += -x0 * a
+    if y0 < 0:
+        offy += -y0 * d
+    region = src.transform((out_w, out_h), Image.AFFINE,
+                           (a, 0.0, -offx, 0.0, d, -offy),
+                           resample=resample)
+    frame.alpha_composite(region, (max(0, x0), max(0, y0)))
+
+
 def compose_frame(
     assets: Assets,
     cfg: dict,
@@ -1043,17 +1098,26 @@ def compose_frame(
     bg, sprites = plan_frame(assets, cfg, timeline, t, blinks)
     size = (canvas_cfg["width"], canvas_cfg["height"])
     _, heat_k = _heat_state(cfg, timeline, t)
+    subpixel = bool((cfg.get("mouth") or {}).get("subpixel", True))
+    resample = assets._resample
+
+    def emplace(target, key, img, px, py, w, h, flip, fs):
+        # 嘴巴走亚像素（小图取整会卡顿），其它图层维持原来的整数路径
+        if fs and subpixel and key.startswith("mouth"):
+            _paste_subpixel(target, img, flip, px, py, fs[0], fs[1], resample)
+            return
+        spr = assets.resized_px(key, img, w, h, flip)
+        target.alpha_composite(spr, (int(round(px - w / 2)), int(round(py - h / 2))))
+
     if heat_k <= 0.002:
         frame = Image.new("RGBA", size, bg or (0, 0, 0, 0))
-        for key, img, px, py, w, h, flip in sprites:
-            spr = assets.resized_px(key, img, w, h, flip)
-            frame.alpha_composite(spr, (int(round(px - w / 2)), int(round(py - h / 2))))
+        for key, img, px, py, w, h, flip, *rest in sprites:
+            emplace(frame, key, img, px, py, w, h, flip, rest[0] if rest else None)
         return frame
     # 红温：人物单独一层 → 染色 → 贴背景（背景不跟着泛红）
     layer = Image.new("RGBA", size, (0, 0, 0, 0))
-    for key, img, px, py, w, h, flip in sprites:
-        spr = assets.resized_px(key, img, w, h, flip)
-        layer.alpha_composite(spr, (int(round(px - w / 2)), int(round(py - h / 2))))
+    for key, img, px, py, w, h, flip, *rest in sprites:
+        emplace(layer, key, img, px, py, w, h, flip, rest[0] if rest else None)
     heat_cfg = cfg["character"].get("heat") or {}
     color = tuple(heat_cfg.get("color") or (255, 48, 32))
     layer = tint_rgba(layer, heat_k, color)

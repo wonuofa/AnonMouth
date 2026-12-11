@@ -110,7 +110,7 @@ class GpuComposer:
         t = tint or (1.0, 0.18, 0.12, 0.0)
         self.prog["u_tint"] = (t[0], t[1], t[2], t[3])
         W2, H2 = self.W, self.H
-        for key, img, px, py, w, h, flip in sprites:
+        for key, img, px, py, w, h, flip, *_rest in sprites:
             tex = self._texture(key, img)
             tex.use(0)
             # 像素坐标（顶向下）→ NDC（底向上）
@@ -217,7 +217,7 @@ def render_gpu(
                 bg, sprites = plan_frame(assets, cfg, timeline, t_now, blinks)
                 # 用预缩放后的小图上传纹理：省显存，也避免每帧从原图采样
                 sprites = [(k, assets._prepared(img), px, py, w, h, fl)
-                           for k, img, px, py, w, h, fl in sprites]
+                           for k, img, px, py, w, h, fl, *_rest in sprites]
                 # 红温染色：强度交给 shader，RGB 与 CPU 端保持一致
                 _, heat_k = _heat_state(cfg, timeline, t_now)
                 tint = None
