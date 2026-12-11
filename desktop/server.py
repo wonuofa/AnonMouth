@@ -127,6 +127,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         url = urlparse(self.path)
         try:
+            if url.path == "/api/upload":
+                self._upload(url)
+                return
             n = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(n) if n else b"{}"
             body = json.loads(raw.decode("utf-8") or "{}")
@@ -144,6 +147,53 @@ class Handler(BaseHTTPRequestHandler):
             pass
         except Exception as exc:
             self._json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
+
+    def _upload(self, url):
+        """拖拽/粘贴进来的文件：二进制流直接落盘，几百 MB 的 wav 也不会炸内存。"""
+        import base64
+        import time as _t
+        qs = parse_qs(url.query)
+        raw = (qs.get("name") or ["file"])[0]
+        hdr = self.headers.get("X-Filename")
+        if hdr:
+            try:
+                raw = base64.urlsafe_b64decode(hdr + "===").decode("utf-8")
+            except Exception:
+                pass
+        name = Path(str(raw)).name or "file"
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            self._json({"ok": False, "error": "空文件"}, 400)
+            return
+        api.UPLOADS.mkdir(exist_ok=True)
+        target = api.UPLOADS / f"{int(_t.time() * 1000)}_{name}"
+        got = 0
+        try:
+            with open(target, "wb") as fh:
+                remaining = length
+                while remaining > 0:
+                    chunk = self.rfile.read(min(1 << 20, remaining))
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    got += len(chunk)
+                    remaining -= len(chunk)
+        except Exception as exc:
+            try:
+                target.unlink()
+            except OSError:
+                pass
+            self._json({"ok": False, "error": f"写盘失败：{exc}"}, 500)
+            return
+        if got != length:
+            try:
+                target.unlink()
+            except OSError:
+                pass
+            self._json({"ok": False, "error": f"只收到 {got}/{length} 字节"}, 400)
+            return
+        self._json({"ok": True, "path": str(target), "size": got,
+                    "ext": target.suffix.lower()})
 
     def _audio(self):
         """给前端 <audio> 用：支持 Range，播放器才能拖动进度。"""

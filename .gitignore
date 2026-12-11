@@ -41,3 +41,4 @@ demo/_gpu_*.png
 dist/
 build/
 *.spec
+.uploads/

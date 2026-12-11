@@ -1315,6 +1315,32 @@ function readB64(file) {
   });
 }
 
+/* 大文件走二进制流上传（wav 动辄几十上百 MB，base64 会顶爆内存） */
+function uploadFile(file) {
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    const url = '/api/upload?name=' + encodeURIComponent(file.name);
+    xhr.open('POST', url, true);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('X-Filename', btoa(unescape(encodeURIComponent(file.name))));
+    xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable) return;
+      const pct = Math.round(e.loaded / e.total * 100);
+      if (pct !== uploadFile._last) {
+        uploadFile._last = pct;
+        setStatus(`导入 ${file.name} ${pct}%`, 'warn');
+      }
+    };
+    xhr.onload = () => {
+      uploadFile._last = -1;
+      try { resolve(JSON.parse(xhr.responseText)); }
+      catch (e) { resolve({ ok: false, error: '服务返回异常' }); }
+    };
+    xhr.onerror = () => resolve({ ok: false, error: '上传中断' });
+    xhr.send(file);
+  });
+}
+
 async function handleDrop(files) {
   if (!files || !files.length) return;
   if (files.length === 1 && files[0].webkitRelativePath !== undefined &&
@@ -1326,11 +1352,10 @@ async function handleDrop(files) {
     const ext = ('.' + (f.name.split('.').pop() || '')).toLowerCase();
     const kind = EXT_KIND[ext];
     if (!kind) { log('不认识的文件：' + f.name); continue; }
-    if (f.size > 60 * 1024 * 1024) { log('文件太大：' + f.name); continue; }
-    log('导入 ' + f.name + ' …');
-    const b64 = await readB64(f);
-    const up = await api('upload', { name: f.name, data_b64: b64 });
-    if (!up.ok) { log(up.error); continue; }
+    log('导入 ' + f.name + `（${(f.size / 1048576).toFixed(1)} MB）…`);
+    const up = await uploadFile(f);
+    if (!up.ok) { log('导入失败：' + (up.error || '')); setStatus('导入失败', 'bad'); continue; }
+    setStatus('素材就绪');
     if (kind === 'image') {
       if (/嘴|mouth|口/i.test(f.name)) await setAsset('mouth', up.path);
       else {
