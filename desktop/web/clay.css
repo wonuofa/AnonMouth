@@ -420,36 +420,66 @@ body.dragging .card { box-shadow: 0 0 0 3px rgba(248,180,217,.5), var(--shadow-c
 
 
 /* ---------------- 嘴巴变换框 ---------------- */
+/* .mbox = 嘴巴的包围盒（不旋转，手柄固定在屏幕方向，永远按得到）
+   .mframe = 里面那个会跟着嘴巴转的框，用来看当前姿态 */
 .mbox {
   position: absolute; box-sizing: border-box;
-  border: 2px dashed rgba(255, 255, 255, .8);
-  border-radius: 12px; cursor: move;
-  background: rgba(248, 180, 217, .10);
-  touch-action: none;
+  min-width: 30px; min-height: 26px;
+  cursor: move; touch-action: none;
 }
 .mbox.hidden { display: none; }
+.mbox .mframe {
+  position: absolute; left: 50%; top: 50%;
+  transform-origin: 50% 50%;
+  border: 2px dashed rgba(255, 255, 255, .92);
+  border-radius: 10px;
+  background: rgba(248, 180, 217, .12);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .25);
+  pointer-events: none;
+}
 .mbox .mh {
-  position: absolute; width: 13px; height: 13px; border-radius: 4px;
+  position: absolute; width: 18px; height: 18px; border-radius: 6px;
   background: #fff; border: 2px solid var(--clay-pink);
-  box-shadow: 0 2px 5px rgba(0, 0, 0, .35);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .4);
 }
-.mbox .mh.nw { left: -7px; top: -7px; cursor: nwse-resize; }
-.mbox .mh.ne { right: -7px; top: -7px; cursor: nesw-resize; }
-.mbox .mh.sw { left: -7px; bottom: -7px; cursor: nesw-resize; }
-.mbox .mh.se { right: -7px; bottom: -7px; cursor: nwse-resize; }
+.mbox .mh.nw { left: -9px; top: -9px; cursor: nwse-resize; }
+.mbox .mh.ne { right: -9px; top: -9px; cursor: nesw-resize; }
+.mbox .mh.sw { left: -9px; bottom: -9px; cursor: nesw-resize; }
+.mbox .mh.se { right: -9px; bottom: -9px; cursor: nwse-resize; }
+.mbox .mgrip {
+  position: absolute; left: -40px; top: 50%; margin-top: -15px;
+  width: 30px; height: 30px; border-radius: 12px;
+  display: grid; place-items: center;
+  background: linear-gradient(180deg, #fff, #ffe9f4);
+  border: 2px solid var(--clay-pink); color: #b7618f;
+  font-size: 15px; cursor: grab;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, .35);
+}
+.mbox .mgrip:active { cursor: grabbing; }
 .mbox .mrot {
-  position: absolute; left: 50%; top: -30px; margin-left: -8px;
-  width: 16px; height: 16px; border-radius: 50%;
+  position: absolute; left: 50%; top: -36px; margin-left: -9px;
+  width: 18px; height: 18px; border-radius: 50%;
   background: var(--clay-pink); border: 2px solid #fff;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, .35); cursor: grab;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .4); cursor: grab;
 }
+.mbox .mrot::before {
+  content: ""; position: absolute; left: 50%; top: 16px; margin-left: -1px;
+  width: 2px; height: 16px; background: rgba(255, 255, 255, .75);
+}
+.mbox .mang {
+  position: absolute; left: 50%; top: -58px; transform: translateX(-50%);
+  font-size: 10px; font-weight: 800; color: #fff;
+  background: rgba(0, 0, 0, .5); border-radius: 6px; padding: 2px 6px;
+  white-space: nowrap;
+}
+body.dragging .screen { outline: 3px dashed var(--clay-pink); outline-offset: -6px; }
+body.dragging .card { box-shadow: 0 0 0 3px rgba(248,180,217,.5), var(--shadow-card); }
+
 .shape-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .shape-row .clay-btn { min-width: 40px; padding: 7px 10px; font-size: 12px; }
-.cover-ops { gap: 6px; }
+.cover-ops { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .cover-ops .clay-btn { padding: 6px 9px; font-size: 12px; }
 .cover-ops .clay-switch { --w: 38px; --h: 22px; }
-.cover-card { flex: 0 0 auto; }
-
 
 /* ---------------- 弹窗 ---------------- */
 .mask {

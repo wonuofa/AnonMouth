@@ -230,6 +230,7 @@ async function prepare() {
   S.overrides = m.overrides || [];
   S.shapes = m.shapes || [];
   S.mode = m.mode || 'overlay';
+  if (m.mouth && typeof m.mouth.rotation === 'number') S.mouthRot = m.mouth.rotation;
   S.demo = !!m.demo;
   S.tracks = m.tracks || [];
   renderShapes();
@@ -773,20 +774,55 @@ async function refreshMouthBox() {
   let r;
   try { r = await api('mouthbox', { t: S.t, w }); } catch (e) { return; }
   if (!r.ok || !r.rect) { hideMBox(); return; }
+  // 布局可能刚变过（侧栏长高会把预览挤小），量尺寸放进下一帧，量到的才是最终位置
+  requestAnimationFrame(() => placeMouthBox(r));
+  setTimeout(() => { if (S.meta) placeMouthBox(r); }, 160);
+}
+
+function placeMouthBox(r) {
+  const img = $('#screen img');
+  if (!img) return;
   const ir = img.getBoundingClientRect();
   const sr = $('#screen').getBoundingClientRect();
   const [cw, ch] = r.canvas;
   const k = Math.min(ir.width / cw, ir.height / ch);
   const ox = ir.left - sr.left + (ir.width - cw * k) / 2;
   const oy = ir.top - sr.top + (ir.height - ch * k) / 2;
-  const box = $('#mbox');
-  S.mouthBox = { rect: r.rect, canvas: r.canvas, k, ox, oy };
+
   const [cx, cy, bw, bh] = r.rect;
-  box.style.left = (ox + (cx - bw / 2) * k) + 'px';
-  box.style.top = (oy + (cy - bh / 2) * k) + 'px';
-  box.style.width = Math.max(12, bw * k) + 'px';
-  box.style.height = Math.max(12, bh * k) + 'px';
+  const rot = Number.isFinite(S.mouthRot) ? S.mouthRot : 0;
+  S.mouthBox = { rect: r.rect, canvas: r.canvas, k, ox, oy, rot };
+
+  const box = $('#mbox');
+  const bwPx = bw * k, bhPx = bh * k;
+  const boxW = Math.max(30, bwPx), boxH = Math.max(26, bhPx);
+  box.style.left = (ox + (cx - bw / 2) * k - (boxW - bwPx) / 2) + 'px';
+  box.style.top = (oy + (cy - bh / 2) * k - (boxH - bhPx) / 2) + 'px';
+  box.style.width = boxW + 'px';
+  box.style.height = boxH + 'px';
+
+  const th = rot * Math.PI / 180;
+  const c = Math.abs(Math.cos(th)), sn = Math.abs(Math.sin(th));
+  const det = c * c - sn * sn;
+  let w0 = bw, h0 = bh;
+  if (Math.abs(det) > 1e-3) {
+    const a = (bw * c - bh * sn) / det;
+    const b = (bh * c - bw * sn) / det;
+    if (a > 0 && b > 0) { w0 = a; h0 = b; }
+  }
+  const fr = $('#mframe');
+  if (fr) {
+    const fw = Math.max(22, w0 * k), fh = Math.max(18, h0 * k);
+    fr.style.width = fw + 'px';
+    fr.style.height = fh + 'px';
+    fr.style.marginLeft = (-fw / 2) + 'px';
+    fr.style.marginTop = (-fh / 2) + 'px';
+    fr.style.transform = `rotate(${rot}deg)`;
+  }
+  const ang = $('#mang');
+  if (ang) ang.textContent = Math.round(rot) + '°';
   box.classList.remove('hidden');
+
 }
 
 function nudge(dx, dy) {
@@ -797,7 +833,7 @@ function nudge(dx, dy) {
 function nudgeScale(mul) {
   if (!mul || Math.abs(mul - 1) < 1e-4) return;
   api('nudge_mouth', { scale_mul: mul }).then((r) => {
-    if (r.ok) syncMouthInputs();
+    if (r.ok) { syncMouthInputs(); refreshMouthBox(); }
     requestFrame(true);
   });
 }
@@ -805,7 +841,11 @@ function nudgeScale(mul) {
 function nudgeRot(deg) {
   if (!deg) return;
   api('nudge_mouth', { rot_delta: deg }).then((r) => {
-    if (r.ok) syncMouthInputs();
+    if (r.ok) {
+      if (typeof r.rotation === 'number') S.mouthRot = r.rotation;
+      syncMouthInputs();
+      refreshMouthBox();
+    }
     requestFrame(true);
   });
 }
@@ -830,6 +870,7 @@ function bindMouth() {
     let mode = 'move';
     if (e.target.dataset && e.target.dataset.h) mode = e.target.dataset.h;
     if (e.target.id === 'mrot') mode = 'rot';
+    if (e.target.id === 'mgrip') mode = 'move';
     drag = { mode, x0: e.clientX, y0: e.clientY };
     last = { x: e.clientX, y: e.clientY, ang: null, dist: null };
     box.setPointerCapture(e.pointerId);

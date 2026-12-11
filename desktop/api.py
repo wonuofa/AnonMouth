@@ -814,23 +814,32 @@ def mouthbox(t: float, w: int = 900):
 
 
 def nudge_anchor(dx: float, dy: float):
-    """拖动嘴巴：直接改预览配置，不走重建（够快）。单位=预览帧像素。"""
+    """拖动嘴巴：dx/dy 是「预览画面上的像素」，内部换算成配置坐标。
+
+    渲染时嘴巴位置会再乘一次角色缩放（face_point），所以要除掉这一层，
+    否则拖 100px 只走 30px，手感像拖不动。
+    """
     cfg = PREVIEW.get("cfg")
     if not cfg:
         cfg, _a = preview_cfg(PREVIEW.get("width") or 900)
     if not cfg:
         return {"ok": False, "error": "预览还没准备好"}
+    s_char = float(cfg["character"].get("scale", 1.0) or 1.0)
+    canvas_dx = float(dx) / max(s_char, 1e-6)
+    canvas_dy = float(dy) / max(s_char, 1e-6)
     mouth = cfg["mouth"]
-    mouth["anchor_x"] = float(mouth.get("anchor_x", 0)) + float(dx)
-    mouth["anchor_y"] = float(mouth.get("anchor_y", 0)) + float(dy)
-    scale = float(cfg["canvas"]["width"]) / max(1, _image_size()[0])
+    mouth["anchor_x"] = float(mouth.get("anchor_x", 0)) + canvas_dx
+    mouth["anchor_y"] = float(mouth.get("anchor_y", 0)) + canvas_dy
+
+    iw = max(1, _image_size()[0])
+    p_scale = float(cfg["canvas"]["width"]) / iw
     if STATE["anchor"]:
         cur = STATE["anchor"]
-    else:   # 还没标定过：从当前预览位置反推，别从 0,0 起算
-        cur = (float(mouth.get("anchor_x", 0)) / max(scale, 1e-6),
-               float(mouth.get("anchor_y", 0)) / max(scale, 1e-6))
-    STATE["anchor"] = [float(cur[0]) + float(dx) / max(scale, 1e-6),
-                       float(cur[1]) + float(dy) / max(scale, 1e-6)]
+    else:
+        cur = (float(mouth["anchor_x"]) / max(p_scale, 1e-6),
+               float(mouth["anchor_y"]) / max(p_scale, 1e-6))
+    STATE["anchor"] = [float(cur[0]) + canvas_dx / max(p_scale, 1e-6),
+                       float(cur[1]) + canvas_dy / max(p_scale, 1e-6)]
     return {"ok": True, "anchor": STATE["anchor"]}
 
 
