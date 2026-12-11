@@ -29,8 +29,11 @@
 
       <div class="card">
         <h2><span class="dot"></span>素材
-          <button class="clay-btn small" id="pick-folder2" style="margin-left:auto">① 选择整个项目文件夹（推荐）</button>
+          <span class="asset-sum" id="asset-sum"></span>
+          <button class="clay-btn ghost small" id="asset-toggle" style="margin-left:auto">展开 ▾</button>
+          <button class="clay-btn small" id="pick-folder2">① 选择整个项目文件夹（推荐）</button>
         </h2>
+        <div id="asset-body" class="collapsed">
         <div class="hint" style="margin-bottom:10px">
           整图切换：character.png + character_a/i/u/e/o.png；贴嘴模式：mouth/ 文件夹；
           也支持「miku睁眼张嘴a.png」式中文命名
@@ -77,6 +80,7 @@
             <button class="clay-btn ghost small" id="preset-import">导入</button>
             <button class="clay-btn ghost small" id="preset-del">删除</button>
           </div>
+        </div>
         </div>
       </div>
 

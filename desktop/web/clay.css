@@ -548,3 +548,32 @@ body.dragging .card { box-shadow: 0 0 0 3px rgba(248,180,217,.5), var(--shadow-c
 .modal .track-item.on { box-shadow: 0 0 0 3px rgba(248,180,217,.55); }
 .modal .track-item .meta { font-size: 11px; color: var(--text-soft); }
 .modal .shape-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+
+
+/* ---------------- 参数面板（对齐原版） ---------------- */
+.group .body { display: block; padding: 2px 14px 12px; }
+.ck-row {
+  display: flex; align-items: center; gap: 8px; font-size: 12px;
+  color: var(--text); margin: 4px 0; cursor: pointer;
+}
+.ck-row.inline { margin: 0; }
+.prow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 5px 0; }
+.pcell { display: flex; align-items: center; gap: 5px; }
+.plab { font-size: 11.5px; color: var(--text-soft); white-space: nowrap; }
+.pin, .psel { padding: 6px 8px; font-size: 12px; border-radius: 12px; }
+.group .note { font-size: 11px; color: var(--text-soft); line-height: 1.5; margin: 4px 0; }
+.suggest {
+  font-size: 11.5px; font-weight: 700; color: #b7618f; cursor: pointer;
+  margin: 3px 0 2px; min-height: 1px;
+}
+.suggest:empty { display: none; }
+.mod-sum {
+  font-size: 11px; color: var(--text-soft); font-weight: 700;
+  max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#asset-body.collapsed { display: none; }
+.asset-sum {
+  font-size: 10.5px; font-weight: 700; color: #8fa6b3;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 132px;
+}

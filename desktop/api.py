@@ -344,6 +344,35 @@ def _build_demo():
     return cfg, timeline, duration
 
 
+def suggest():
+    """建议值：呼吸最短停顿（按间隙分布）+ 弹跳频率（按 BPM/120）。"""
+    b = build()
+    if "error" in b:
+        return {"ok": False, "error": b["error"]}
+    out = {"ok": True, "breath_min_gap": None, "bounce_freq": None, "bpm": None}
+    try:
+        from gui import suggest_breath_min_gap
+        adv = STATE["advanced"]
+        bridge = float(adv.get("bounce_bridge") or 0.4)
+        lead = float(adv.get("bounce_lead") or 0.06)
+        rel = float(adv.get("bounce_release") or 0.25)
+        out["breath_min_gap"] = suggest_breath_min_gap(
+            b["timeline"], bridge, lead, rel)
+    except Exception:
+        pass
+    try:
+        midi = STATE["spec"].get("midi")
+        if midi and Path(midi).exists():
+            from lipsync.ust_parser import read_sequence_tempo
+            bpm = read_sequence_tempo(midi)
+            if bpm:
+                out["bpm"] = round(float(bpm), 1)
+                out["bounce_freq"] = round(min(4.0, max(0.5, float(bpm) / 120.0)), 2)
+    except Exception:
+        pass
+    return out
+
+
 def meta():
     b = build()
     if "error" in b:
@@ -1051,6 +1080,7 @@ def call(fn: str, args: dict | None = None):
              "open_project": open_project, "mouthbox": mouthbox,
              "nudge_anchor": nudge_anchor, "nudge_mouth": nudge_mouth,
              "tracks": _track_list, "set_track": set_track, "autopair": autopair,
+             "suggest": suggest,
              "mod_links": mod_links, "set_mod_links": set_mod_links,
              "custom_shapes": custom_shapes, "add_custom_shape": add_custom_shape,
              "remove_custom_shape": remove_custom_shape,

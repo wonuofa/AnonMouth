@@ -54,6 +54,19 @@ const ASSETS = [
   ['subtitle', '字幕/歌词文件 .srt/.vtt/.lrc（可选）'],
 ];
 
+function updateAssetSummary() {
+  const sum = $('#asset-sum');
+  if (!sum) return;
+  const bits = [];
+  bits.push(S.spec.character ? '✓立绘' : '✗立绘');
+  const n = (S.meta && (S.meta.shapes || []).length) || 0;
+  bits.push(n ? `✓口型${n}` : '✗口型');
+  const nt = (S.tracks || []).length;
+  bits.push(nt ? `✓乐谱${nt}轨` : (S.spec.midi ? '✓乐谱' : '✗乐谱'));
+  if (S.spec.audio) bits.push('✓音频');
+  sum.textContent = bits.join(' ');
+}
+
 function baseName(p) {
   if (!p) return '';
   const parts = String(p).split(/[\\/]/);
@@ -98,6 +111,8 @@ function renderAssets() {
     row.appendChild(ops);
     box.appendChild(row);
   }
+
+  updateAssetSummary();
 
   // 自定义口型数量
   const cc = $('#custom-count');
@@ -349,6 +364,8 @@ async function prepare() {
   S.tracks = m.tracks || [];
   renderShapes();
   applyMetaExtras(m);
+  updateAssetSummary();
+  refreshSuggestions();
   if ((m.warnings || []).length) {
     m.warnings.forEach((w) => log('⚠ ' + w));
     setStatus(m.warnings[0], 'warn');
@@ -696,6 +713,14 @@ function bind() {
     if (sc.missing.length) log('还缺：' + sc.missing.join('、'));
     scheduleApply(true);
   };
+  const body = $('#asset-body');
+  const tog = $('#asset-toggle');
+  if (tog && body) {
+    tog.onclick = () => {
+      const hidden = body.classList.toggle('collapsed');
+      tog.textContent = hidden ? '展开 ▾' : '收起 ▴';
+    };
+  }
   $('#pick-folder').onclick = pickFolder;
   const pf2 = $('#pick-folder2');
   if (pf2) pf2.onclick = pickFolder;
