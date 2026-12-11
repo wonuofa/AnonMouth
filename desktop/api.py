@@ -107,8 +107,11 @@ def pick(kind: str):
         "audio": (("音频", "*.wav *.mp3 *.flac *.ogg *.m4a"),),
         "subtitle": (("字幕 / 歌词", "*.srt *.vtt *.lrc"),),
         "output": (("输出文件", "*.mp4 *.mov *.webm *.gif"),),
-        "project": (("工程文件", "*.json"),),
-        "project_save": (("工程文件", "*.json"),),
+        "project": (("沃の发工程 (*.wtf)", "*.wtf"),
+                    ("旧版工程 (*.json)", "*.json"),
+                    ("所有文件", "*.*")),
+        "project_save": (("沃の发工程 (*.wtf)", "*.wtf"),
+                         ("旧版工程 (*.json)", "*.json")),
         "preset": (("预设文件", "*.json"),),
     }
     types = pairs.get(kind, (("所有文件", "*.*"),))
@@ -1028,13 +1031,21 @@ def clear_overrides():
 
 # ---------------------------------------------------------------- 工程文件
 
+PROJECT_EXT = ".wtf"      # 自家工程的“皮”，内容仍是 JSON（按 JSON 解析）
+
+
 def save_project(path: str):
     if not path:
         return {"ok": False, "error": "没有路径"}
+    path = str(path)
+    if not Path(path).suffix:
+        path += PROJECT_EXT
     data = {"app": "lipsync-clay", "version": 1,
             "spec": STATE["spec"], "advanced": STATE["advanced"],
             "language": STATE["language"], "format": STATE["format"],
-            "keyframe": STATE["keyframe"], "overrides": STATE["overrides"]}
+            "keyframe": STATE["keyframe"], "overrides": STATE["overrides"],
+            # 嘴巴标定：以前漏了它，换个工程打开嘴就跑到默认位置
+            "anchor": STATE["anchor"]}
     try:
         Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2),
                               encoding="utf-8")
@@ -1047,9 +1058,17 @@ def open_project(path: str):
     if not path:
         return {"ok": False, "error": "没有路径"}
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        text = Path(path).read_text(encoding="utf-8")
     except Exception as exc:
         return {"ok": False, "error": f"读不了这个工程：{exc}"}
+    try:
+        data = json.loads(text)
+    except Exception:
+        return {"ok": False,
+                "error": "这个文件不是工程文件（工程内容按 JSON 解析，"
+                         "只换扩展名不影响读取）"}
+    if not isinstance(data, dict) or "spec" not in data:
+        return {"ok": False, "error": "这不像本工具的工程文件（缺少 spec 字段）"}
     adv = dict(_schema().defaults())
     adv.update(data.get("advanced") or {})
     STATE["advanced"] = adv
@@ -1059,7 +1078,6 @@ def open_project(path: str):
     STATE["keyframe"] = data.get("keyframe") or STATE["keyframe"]
     STATE["overrides"] = data.get("overrides") or []
     STATE["anchor"] = data.get("anchor") or None
-    STATE["anchor"] = data.get("anchor") or STATE["anchor"]
     _invalidate()
     return {"ok": True, "boot": boot()}
 

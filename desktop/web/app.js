@@ -1209,7 +1209,7 @@ async function saveProject() {
   const r = await api('pick', { kind: 'project_save' });
   if (!r.ok || !r.path) return;
   let path = r.path;
-  if (!/\.json$/i.test(path)) path += '.json';
+  if (!/\.[a-z0-9]+$/i.test(path)) path += '.wtf';
   const s = await api('save_project', { path });
   if (s.ok) log('工程已保存：' + path);
   else log('保存失败：' + (s.error || ''));
