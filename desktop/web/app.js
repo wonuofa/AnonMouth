@@ -212,6 +212,10 @@ function renderParams() {
             r.appendChild(c);
           } else if (pt.t === 'format') {
             r.appendChild(formatSelect());
+          } else if (pt.t === 'bgcolor') {
+            r.appendChild(bgColorField());
+          } else if (pt.t === 'bgimage') {
+            r.appendChild(bgImageField());
           }
         }
         body.appendChild(r);
@@ -261,6 +265,76 @@ function paramSelect(key, options, w = 10) {
   sel.value = S.adv[key] ?? (options[0] || ['', ''])[0];
   sel.onchange = () => { S.adv[key] = sel.value; scheduleApply(key === 'language' || key === 'fps'); };
   return sel;
+}
+
+function bgColorField() {
+  const cell = el('div', 'pcell');
+  cell.appendChild(el('span', 'plab', '背景色：'));
+  const picker = el('input', 'clay-input bgcolor-pick');
+  picker.type = 'color';
+  const val = /^#[0-9a-f]{6}$/i.test(S.adv.bg_color || '') ? S.adv.bg_color : '#18181c';
+  picker.value = val;
+  picker.style.width = '38px';
+  picker.style.padding = '2px';
+  picker.onchange = () => {
+    S.adv.bg_color = picker.value;
+    txt.value = picker.value;
+    // 选了颜色就切到「自定义颜色」，不用再去下拉里找一遍
+    if (S.adv.bg_style !== '自定义颜色') {
+      S.adv.bg_style = '自定义颜色';
+      const sel = document.querySelector('[data-key="bg_style"]');
+      if (sel) sel.value = '自定义颜色';
+    }
+    scheduleApply(true);
+  };
+  const txt = el('input', 'clay-input');
+  txt.dataset.key = 'bg_color';
+  txt.style.width = '84px';
+  txt.value = S.adv.bg_color || '';
+  txt.onchange = () => {
+    S.adv.bg_color = txt.value;
+    if (/^#[0-9a-f]{6}$/i.test(txt.value)) picker.value = txt.value;
+    if (S.adv.bg_style !== '自定义颜色') {
+      S.adv.bg_style = '自定义颜色';
+      const sel = document.querySelector('[data-key="bg_style"]');
+      if (sel) sel.value = '自定义颜色';
+    }
+    scheduleApply(true);
+  };
+  cell.append(picker, txt);
+  return cell;
+}
+
+function bgImageField() {
+  const cell = el('div', 'pcell');
+  cell.appendChild(el('span', 'plab', '背景图：'));
+  const name = el('span', 'hint', S.adv.bg_image ? baseName(S.adv.bg_image) : '未选择');
+  name.style.maxWidth = '130px';
+  name.style.overflow = 'hidden';
+  name.style.textOverflow = 'ellipsis';
+  name.style.whiteSpace = 'nowrap';
+  name.title = S.adv.bg_image || '';
+  const btn = el('button', 'clay-btn ghost small', '选择…');
+  btn.onclick = async () => {
+    const r = await api('pick', { kind: 'bg' });
+    if (!r.ok || !r.path) return;
+    S.adv.bg_image = r.path;
+    name.textContent = baseName(r.path);
+    name.title = r.path;
+    // 选完图自动切到「自定义图片」
+    S.adv.bg_style = '自定义图片';
+    const sel = document.querySelector('[data-key="bg_style"]');
+    if (sel) sel.value = '自定义图片';
+    scheduleApply(true);
+  };
+  const clr = el('button', 'clay-btn ghost small', '✕');
+  clr.onclick = () => {
+    S.adv.bg_image = '';
+    name.textContent = '未选择';
+    scheduleApply(true);
+  };
+  cell.append(name, btn, clr);
+  return cell;
 }
 
 function formatSelect() {

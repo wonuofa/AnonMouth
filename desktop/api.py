@@ -112,6 +112,8 @@ def pick(kind: str):
                     ("所有文件", "*.*")),
         "project_save": (("沃の发工程 (*.wtf)", "*.wtf"),
                          ("旧版工程 (*.json)", "*.json")),
+        "bg": (("背景图片", "*.png *.jpg *.jpeg *.webp *.bmp"),
+               ("所有文件", "*.*")),
         "preset": (("预设文件", "*.json"),),
     }
     types = pairs.get(kind, (("所有文件", "*.*"),))
@@ -717,7 +719,7 @@ def frame(t: float, width: int = 900, quality: int = 82):
     blinks = _blinks_for(cfg, b["duration"])
     t = max(0.0, min(float(t), b["duration"]))
     img = compose_frame(assets, cfg, b["timeline"], t, blinks)
-    if not cfg["canvas"].get("background"):
+    if not cfg["canvas"].get("background") and not cfg["canvas"].get("background_path"):
         base = Image.new("RGBA", img.size, (233, 235, 238, 255))
         base.alpha_composite(img)
         img = base

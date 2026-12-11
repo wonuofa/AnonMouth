@@ -1086,6 +1086,39 @@ def _paste_subpixel(frame: Image.Image, img: Image.Image, flip: bool,
     frame.alpha_composite(region, (max(0, x0), max(0, y0)))
 
 
+_BG_CACHE: dict = {"key": None, "img": None}
+
+
+def _background_layer(cfg: dict, size: tuple[int, int]):
+    """自定义背景图 → 铺满画布的 RGBA 底图（等比放大后居中裁切，cover 效果）。
+
+    每帧都重读图片太慢，这里按 (路径, 画布尺寸) 缓存一张。
+    """
+    path = (cfg.get("canvas") or {}).get("background_path")
+    if not path:
+        return None
+    key = (str(path), int(size[0]), int(size[1]))
+    if _BG_CACHE["key"] == key and _BG_CACHE["img"] is not None:
+        return _BG_CACHE["img"]
+    try:
+        with Image.open(path) as im:
+            src = im.convert("RGBA")
+    except Exception:
+        return None
+    w, h = size
+    sw, sh = src.size
+    if sw <= 0 or sh <= 0:
+        return None
+    k = max(w / sw, h / sh)
+    nw, nh = max(1, round(sw * k)), max(1, round(sh * k))
+    big = src.resize((nw, nh), Image.LANCZOS)
+    left = max(0, (nw - w) // 2)
+    top = max(0, (nh - h) // 2)
+    bg = big.crop((left, top, left + w, top + h))
+    _BG_CACHE.update(key=key, img=bg)
+    return bg
+
+
 def compose_frame(
     assets: Assets,
     cfg: dict,
@@ -1109,8 +1142,11 @@ def compose_frame(
         spr = assets.resized_px(key, img, w, h, flip)
         target.alpha_composite(spr, (int(round(px - w / 2)), int(round(py - h / 2))))
 
+    bg_layer = _background_layer(cfg, size)
+
     if heat_k <= 0.002:
-        frame = Image.new("RGBA", size, bg or (0, 0, 0, 0))
+        frame = (bg_layer.copy() if bg_layer is not None
+                 else Image.new("RGBA", size, bg or (0, 0, 0, 0)))
         for key, img, px, py, w, h, flip, *rest in sprites:
             emplace(frame, key, img, px, py, w, h, flip, rest[0] if rest else None)
         return frame
@@ -1121,7 +1157,8 @@ def compose_frame(
     heat_cfg = cfg["character"].get("heat") or {}
     color = tuple(heat_cfg.get("color") or (255, 48, 32))
     layer = tint_rgba(layer, heat_k, color)
-    frame = Image.new("RGBA", size, bg or (0, 0, 0, 0))
+    frame = (bg_layer.copy() if bg_layer is not None
+             else Image.new("RGBA", size, bg or (0, 0, 0, 0)))
     frame.alpha_composite(layer)
     return frame
 
@@ -1197,7 +1234,7 @@ def render(
     output_path = Path(output_path)
     ext = output_path.suffix.lower()
 
-    if gpu and ext == ".mp4":
+    if gpu and ext == ".mp4" and not cfg["canvas"].get("background_path"):
         try:
             from .gpu_renderer import render_gpu
             render_gpu(cfg, timeline, output_path, duration,
@@ -1227,7 +1264,7 @@ def render(
         for i in range(total_frames):
             t = i / fps
             fr = compose_frame(assets, cfg, timeline, t, blinks)
-            if not bg:
+            if not bg and not cfg["canvas"].get("background_path"):
                 base = Image.new("RGBA", fr.size, (255, 255, 255, 255))
                 base.alpha_composite(fr)
                 fr = base
@@ -1337,7 +1374,8 @@ def render(
 
     # mp4 不支持透明：缺背景时压到黑底；mov/webm 保留透明
     flatten_bg = None
-    if ext == ".mp4" and not cfg["canvas"].get("background"):
+    if (ext == ".mp4" and not cfg["canvas"].get("background")
+            and not cfg["canvas"].get("background_path")):
         flatten_bg = (0, 0, 0, 255)
 
     proc = subprocess.Popen(

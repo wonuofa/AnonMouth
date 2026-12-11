@@ -601,6 +601,26 @@ class CustomShapesDialog(tk.Toplevel):
 # ============================================================================
 
 
+def _hex_rgba(value, fallback=(24, 24, 28, 255)):
+    """#rrggbb / #rgb / "24,24,28" → RGBA 列表；认不出就用 fallback。"""
+    try:
+        v = str(value or "").strip().lstrip("#")
+        if not v:
+            return list(fallback)
+        if "," in v:
+            parts = [int(x) for x in v.split(",")[:3]]
+        elif len(v) == 3:
+            parts = [int(ch * 2, 16) for ch in v]
+        else:
+            parts = [int(v[i:i + 2], 16) for i in (0, 2, 4)]
+        parts = [max(0, min(255, x)) for x in parts]
+        if len(parts) != 3:
+            return list(fallback)
+        return [*parts, 255]
+    except Exception:
+        return list(fallback)
+
+
 def _num(value, default, cast=float, lo=None, hi=None):
     """安全读取界面数值：非法回退默认值；越界夹到边界（而不是悄悄改回默认）。"""
     try:
@@ -635,10 +655,24 @@ def apply_advanced(cfg: dict, adv: dict, factor: float) -> None:
 
     # ---- 背景 ----
     bg = str(adv.get("bg_style") or "深色")
-    if bg.startswith("浅"):
-        cfg["canvas"]["background"] = [245, 246, 248, 255]
-    elif bg.startswith("透明"):
+    cfg["canvas"]["background_path"] = None
+    # 顺序要紧：「深色/浅色」也含"色"，先判它们，再判"图片/颜色"
+    if bg.startswith("透明"):
         cfg["canvas"]["background"] = None
+    elif bg.startswith("浅"):
+        cfg["canvas"]["background"] = [245, 246, 248, 255]
+    elif bg.startswith("深"):
+        cfg["canvas"]["background"] = [24, 24, 28, 255]
+    elif "图" in bg:
+        p_bg = str(adv.get("bg_image") or "")
+        if p_bg and Path(p_bg).exists():
+            cfg["canvas"]["background_path"] = p_bg
+            cfg["canvas"]["background"] = None
+        else:      # 没选图：退回深色，别给透明（会导出黑底）
+            cfg["canvas"]["background"] = [24, 24, 28, 255]
+    elif "色" in bg:
+        cfg["canvas"]["background"] = _hex_rgba(adv.get("bg_color"),
+                                                (24, 24, 28, 255))
     else:
         cfg["canvas"]["background"] = [24, 24, 28, 255]
 
@@ -819,8 +853,11 @@ def build_config(spec: dict, anchor: tuple[float, float], language: str) -> dict
     else:
         shapes = detect_mouth_folder(Path(spec["mouth"]))
         cfg["mouth"]["shapes"] = shapes
-        cfg["mouth"]["anchor_x"] = round(anchor[0] * factor)
-        cfg["mouth"]["anchor_y"] = round(anchor[1] * factor)
+        # 锚点一律存「图片坐标」，渲染时再乘立绘缩放。
+        # 以前这里乘了 factor，只有 factor=1 时才对；快速预览（factor×0.5）
+        # 和超长图（factor<1）会把嘴放到一半的位置 —— 就是"成片嘴巴是歪的"。
+        cfg["mouth"]["anchor_x"] = float(anchor[0])
+        cfg["mouth"]["anchor_y"] = float(anchor[1])
 
     # ---- 自定义口型（用户手动添加，名称任意，两种模式通用）----
     for name, path in (spec.get("custom_shapes") or {}).items():

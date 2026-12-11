@@ -101,10 +101,16 @@ GROUPS = [
             {"t": "label", "text": "输出格式："},
             {"t": "format"},
             {"t": "label", "text": "背景："},
-            _select("bg_style", "", [["深色", "深色"], ["浅色", "浅色"], ["透明", "透明"]], 6),
+            _select("bg_style", "", [["深色", "深色"], ["浅色", "浅色"], ["透明", "透明"],
+                                     ["自定义颜色", "自定义颜色"],
+                                     ["自定义图片", "自定义图片"]], 10),
             {"t": "label", "text": "渲染质量："},
             _select("render_quality", "", [["标准（快，推荐）", "标准（快，推荐）"],
                                            ["高质量（慢 3 倍以上）", "高质量（慢 3 倍以上）"]], 18),
+        ]},
+        {"t": "inline", "parts": [
+            {"t": "bgcolor"},
+            {"t": "bgimage"},
         ]},
         _check("gpu", "GPU 渲染（实验性，仅 MP4；失败自动回退 CPU）"),
         _check("ask_overwrite", "输出文件已存在时先询问（关=自动改名，不覆盖）"),
@@ -129,5 +135,6 @@ def defaults() -> dict:
               "dyn_smooth": "0.06", "mouth_scales": "{}",
               "mod_links": '[{"src": "velocity", "target": "mouth", "gain": 0.35}, '
                            '{"src": "velocity", "target": "bounce", "gain": 0.5}]',
-              "heat_enabled": False, "mouth_mirror": False})
+              "heat_enabled": False, "mouth_mirror": False,
+              "bg_color": "#18181c", "bg_image": ""})
     return d
