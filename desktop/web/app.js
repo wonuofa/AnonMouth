@@ -47,34 +47,42 @@ function setStatus(text, kind = '') {
 /* ---------------- 素材 ---------------- */
 
 const ASSETS = [
-  ['character', '立绘'],
-  ['mouth', '口型素材'],
-  ['midi', '乐谱/工程'],
-  ['audio', '音频'],
-  ['subtitle', '字幕'],
+  ['character', '人物立绘 character.png'],
+  ['mouth', '口型素材（mouth/ 或 character_X.png）'],
+  ['midi', '乐谱/工程（MIDI / SVP / VPR / VSQX）'],
+  ['audio', '音频文件（会合成进 MP4 校验）'],
+  ['subtitle', '字幕/歌词文件 .srt/.vtt/.lrc（可选）'],
 ];
 
-function shortPath(p) {
+function baseName(p) {
   if (!p) return '';
   const parts = String(p).split(/[\\/]/);
-  return parts.length > 2 ? '…/' + parts.slice(-2).join('/') : p;
+  return parts[parts.length - 1] || p;
 }
 
 function renderAssets() {
-  const box = $('#assets');
+  const box = $('#asset-rows');
+  if (!box) return;
   box.innerHTML = '';
   for (const [key, label] of ASSETS) {
     const row = el('div', 'asset-row');
-    const k = el('div', 'k', label);
+    row.appendChild(el('div', 'k', label));
 
     const v = el('div', 'v');
     const path = S.spec[key];
-    v.textContent = path ? shortPath(path) : '未选择';
+    v.textContent = path ? baseName(path) : '未选择';
     v.title = path || '';
     if (!path) v.classList.add('empty');
+    row.appendChild(v);
 
     const ops = el('div', 'ops');
-    const pick = el('button', 'clay-btn ghost small', '选择');
+    if (key === 'midi') {
+      const tr = el('button', 'clay-btn ghost small', '轨道...');
+      tr.disabled = !(S.tracks && S.tracks.length > 1);
+      tr.onclick = openTracks;
+      ops.appendChild(tr);
+    }
+    const pick = el('button', 'clay-btn ghost small', '选择...');
     pick.onclick = async () => {
       const r = await api('pick', { kind: key });
       if (!r.ok || !r.path) return;
@@ -82,29 +90,32 @@ function renderAssets() {
     };
     ops.appendChild(pick);
 
-    if (key === 'character') {
-      const b = el('button', 'clay-btn ghost small', '整组');
-      b.title = '选一张立绘就自动补齐同组的全部口型';
-      b.onclick = async () => {
-        const r = await api('pick', { kind: 'character' });
-        if (!r.ok || !r.path) return;
-        const g = await api('apply_group', { path: r.path });
-        S.spec = g.spec;
-        renderAssets();
-        scheduleApply(true);
-        log(g.grouped ? '已按命名自动补齐整组素材' : '这张图没有可配对的整组');
-      };
-      ops.appendChild(b);
-    }
-
     const clr = el('button', 'clay-btn ghost small', '✕');
     clr.title = '清除';
     clr.onclick = () => setAsset(key, '');
     ops.appendChild(clr);
 
-    row.append(k, v, ops);
+    row.appendChild(ops);
     box.appendChild(row);
   }
+
+  // 自定义口型数量
+  const cc = $('#custom-count');
+  if (cc) {
+    const n = Object.keys(S.spec.custom_shapes || {}).length;
+    cc.textContent = n ? `${n} 个` : '0 个';
+    cc.classList.toggle('empty', !n);
+  }
+  // 模式高亮
+  $('#mode-overlay').classList.toggle('on', (S.spec.mode || 'overlay') !== 'swap');
+  $('#mode-swap').classList.toggle('on', S.spec.mode === 'swap');
+  // 嘴部微调输入
+  document.querySelectorAll('.mma-i').forEach((inp) => {
+    const k = inp.dataset.adv;
+    if (document.activeElement !== inp) inp.value = S.adv[k] ?? '';
+  });
+  const mir = $('#mouth_mirror');
+  if (mir) mir.setAttribute('aria-checked', String(!!S.adv.mouth_mirror));
 }
 
 async function setAsset(key, path) {
@@ -578,18 +589,69 @@ async function pollJob() {
 /* ---------------- 事件绑定 ---------------- */
 
 function bind() {
-  $('#pick-folder').onclick = async () => {
+  const pickFolder = async () => {
     const r = await api('pick', { kind: 'folder' });
     if (!r.ok || !r.path) return;
     setStatus('扫描中…', 'warn');
-    const s = await api('scan', { folder: r.path });
-    if (!s.ok) { setStatus(s.error, 'bad'); return; }
-    S.spec = s.spec;
+    const sc = await api('scan', { folder: r.path });
+    if (!sc.ok) { setStatus(sc.error, 'bad'); return; }
+    S.spec = sc.spec;
     renderAssets();
-    log('已扫描：' + s.folder);
-    if (s.missing.length) log('还缺：' + s.missing.join('、'));
+    log('已扫描：' + sc.folder);
+    if (sc.missing.length) log('还缺：' + sc.missing.join('、'));
     scheduleApply(true);
   };
+  $('#pick-folder').onclick = pickFolder;
+  const pf2 = $('#pick-folder2');
+  if (pf2) pf2.onclick = pickFolder;
+
+  // 模式切换：缺素材时按原版的方式拒绝并说明
+  const setMode = async (mode) => {
+    if (mode === (S.spec.mode || 'overlay')) return;
+    if (mode === 'swap' && !(S.spec.full_shapes && Object.keys(S.spec.full_shapes).length)) {
+      log('还不能切到「整图切换」：需要每个口型一张完整立绘（character_a.png 等）');
+      setStatus('整图切换缺素材', 'warn');
+      return;
+    }
+    if (mode === 'overlay' && !(S.meta && (S.meta.shapes || []).length)) {
+      log('还不能切到「贴嘴模式」：需要 a/i/u/e/o/closed 小嘴图');
+      setStatus('贴嘴模式缺口型', 'warn');
+      return;
+    }
+    S.spec.mode = mode;
+    await api('set_spec', { patch: { mode } });
+    renderAssets();
+    scheduleApply(true);
+    log('已切换：' + (mode === 'swap' ? '整图切换' : '贴嘴模式'));
+  };
+  const mo = $('#mode-overlay');
+  const ms = $('#mode-swap');
+  if (mo) mo.onclick = () => setMode('overlay');
+  if (ms) ms.onclick = () => setMode('swap');
+
+  // 嘴部微调
+  document.querySelectorAll('.mma-i').forEach((inp) => {
+    inp.onchange = () => {
+      S.adv[inp.dataset.adv] = inp.value;
+      scheduleApply(inp.dataset.adv === 'mouth_rotation');
+    };
+  });
+  const mir = $('#mouth_mirror');
+  if (mir) mir.onclick = () => {
+    S.adv.mouth_mirror = !S.adv.mouth_mirror;
+    mir.setAttribute('aria-checked', String(!!S.adv.mouth_mirror));
+    scheduleApply(true);
+  };
+  const selMouth = $('#btn-select-mouth');
+  if (selMouth) selMouth.onclick = () => {
+    S.mouthSel = !S.mouthSel;
+    const sw = $('#mouthsel');
+    if (sw) sw.setAttribute('aria-checked', String(S.mouthSel));
+    if (S.mouthSel) { refreshMouthBox(); log('已出现变换框：拖 ✥ 移动，四角缩放，圆点旋转'); }
+    else { hideMBox(); api('save_settings'); }
+  };
+  const msc = $('#btn-mouth-scales');
+  if (msc) msc.onclick = openShapes;
 
   $('#play').onclick = () => (S.playing ? pause() : play());
   document.querySelectorAll('[data-step]').forEach((b) => {

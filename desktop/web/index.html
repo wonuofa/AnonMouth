@@ -28,12 +28,47 @@
     <section class="col col-left">
 
       <div class="card">
-        <h2><span class="dot"></span>素材</h2>
-        <div id="assets"></div>
-        <div class="mini-row">
-          <button class="clay-btn ghost small" id="btn-tracks">轨道…</button>
-          <button class="clay-btn ghost small" id="btn-shapes">口型管理…</button>
+        <h2><span class="dot"></span>素材
+          <button class="clay-btn small" id="pick-folder2" style="margin-left:auto">① 选择整个项目文件夹（推荐）</button>
+        </h2>
+        <div class="hint" style="margin-bottom:10px">
+          整图切换：character.png + character_a/i/u/e/o.png；贴嘴模式：mouth/ 文件夹；
+          也支持「miku睁眼张嘴a.png」式中文命名
         </div>
+
+        <div class="mode-box">
+          <div class="seg">
+            <button class="seg-btn" id="mode-overlay">① 贴嘴模式（1 张立绘 + 小嘴图，最省素材）</button>
+            <button class="seg-btn" id="mode-swap">② 整图切换（每个口型一张完整立绘）</button>
+          </div>
+          <div class="mma">
+            <span class="mma-k">嘴部微调：</span>
+            <label>整体<input class="clay-input mma-i" data-adv="mouth_scale" type="text"></label>
+            <label>宽%<input class="clay-input mma-i" data-adv="mouth_stretch_x" type="text"></label>
+            <label>高%<input class="clay-input mma-i" data-adv="mouth_stretch_y" type="text"></label>
+            <label>旋转°<input class="clay-input mma-i" data-adv="mouth_rotation" type="text"></label>
+            <label class="mma-chk"><button class="clay-switch tiny" id="mouth_mirror" aria-checked="false"></button>左右镜像</label>
+          </div>
+          <div class="mma-ops">
+            <button class="clay-btn ghost small" id="btn-select-mouth">选中嘴巴（出现变换框）</button>
+            <button class="clay-btn ghost small" id="btn-mouth-scales">逐口型大小...</button>
+          </div>
+          <div class="hint">贴嘴模式下嘴会跟随呼吸/弹跳/转向一起动；镜像用于「嘴画在左脸、要贴到右脸」的情况。</div>
+        </div>
+
+        <div id="asset-rows"></div>
+        <div class="hint" style="margin-top:6px">
+          纯音频识别（无乐谱/字幕）需要 WhisperX 环境，图形界面不提供；请提供乐谱或字幕文件。
+        </div>
+        <div class="asset-row custom-row">
+          <div class="k">自定义口型（任意命名，可帧覆盖）</div>
+          <div class="v" id="custom-count">0 个</div>
+          <div class="ops"><button class="clay-btn ghost small" id="btn-shapes">管理...</button></div>
+        </div>
+        <div class="mini-row">
+          <button class="clay-btn ghost small" id="btn-tracks">轨道...</button>
+        </div>
+
         <div class="field span2" style="margin-top:10px">
           <label>效果预设 <span class="unit">（一键套用）</span></label>
           <div style="display:flex;gap:8px">
@@ -42,9 +77,6 @@
             <button class="clay-btn ghost small" id="preset-import">导入</button>
             <button class="clay-btn ghost small" id="preset-del">删除</button>
           </div>
-        </div>
-        <div class="hint" style="margin-top:10px">
-          拖入整个项目文件夹最省事：立绘 / mouth 文件夹 / 乐谱 / 音频会在同一目录里自动配对。
         </div>
       </div>
 

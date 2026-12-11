@@ -17,21 +17,6 @@ def P(key, label, typ="num", default="", unit="", lo=None, hi=None,
 
 GROUPS = [
     {
-        "id": "asset-mode", "title": "口型合成方式", "icon": "◐",
-        "note": "贴嘴 = 一张立绘 + 小嘴图；整图 = 每个口型一张完整立绘。可随时切。",
-        "items": [
-            P("mode", "合成方式", "select", "overlay",
-              options=[["overlay", "① 贴嘴（最省素材）"],
-                       ["swap", "② 整图切换（每口型一张）"]], span=2),
-            P("mouth_scale", "嘴整体缩放", "num", "0.9", lo=0.1, hi=5, step=0.05),
-            P("mouth_stretch_x", "嘴宽 %", "num", "100", "%", 10, 400, step=1),
-            P("mouth_stretch_y", "嘴高 %", "num", "100", "%", 10, 400, step=1),
-            P("mouth_rotation", "嘴旋转 °", "num", "0", "°", -180, 180, step=1),
-            P("mouth_mirror", "嘴左右镜像", "bool", False,
-              hint="嘴画在左脸、要贴到右脸时打开", span=2),
-        ],
-    },
-    {
         "id": "breath", "title": "呼吸", "icon": "◡",
         "note": "轻微缩放，默认只在长停顿里出现（说话时让位给弹跳）。",
         "items": [
