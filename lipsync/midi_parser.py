@@ -39,6 +39,10 @@ class Syllable:
     start: float
     end: float
     note: int
+    # ---- 力度（Vocaloid/SynthV 工程文件才有意义；MIDI/字幕为默认值）----
+    velocity: float = 0.5        # 力度 0~1（工程内相对强弱，0.5 = 中等）
+    opening: float | None = None  # 口型开合 0~1（VOCALOID 的 exp.opening；无则 None）
+    track: int = 0               # 来源轨道序号（多轨工程用来区分）
 
     @property
     def duration(self) -> float:
@@ -111,6 +115,49 @@ def _make_tick_to_seconds(tempo_events: list[tuple[int, int]], ticks_per_beat: i
     return convert
 
 
+def finalize_syllables(syllables: list[Syllable]) -> list[Syllable]:
+    """统一收尾：识别换气/延音/空记号，并把延音接到前一个音节上。
+
+    MIDI、SVP、VPR、VSQX 的原始音符都走这里，保证各格式的行为完全一致。
+    """
+    cleaned: list[Syllable] = []
+    for sy in syllables:
+        token = sy.text.strip()
+        low = token.lower()
+        if token in ("-", "－", "–"):
+            sy.kind = "continuation"
+            sy.text = ""
+            cleaned.append(sy)
+        elif low in BREATH_TOKENS or low.startswith("br") and low[2:].isdigit():
+            sy.kind = "breath"
+            sy.text = ""
+            cleaned.append(sy)
+        elif token in ("", "？", "?"):
+            # 无发音的音符：按换气处理（闭口）
+            sy.kind = "breath"
+            sy.text = ""
+            cleaned.append(sy)
+        else:
+            sy.text = token
+            cleaned.append(sy)
+
+    cleaned.sort(key=lambda s: s.start)
+
+    # 延音记号：把上一个正常音节的结束时间延伸到本音符结束，
+    # 中间不产生新口型（本音符从列表中移除）。
+    merged: list[Syllable] = []
+    for sy in cleaned:
+        if sy.kind == "continuation" and merged:
+            prev = merged[-1]
+            prev.end = sy.end
+            # 延音段继承后一个音符的力度（长音后半往往更强/更弱）
+            if sy.velocity != 0.5:
+                prev.velocity = sy.velocity
+            continue
+        merged.append(sy)
+    return merged
+
+
 def parse_midi(midi_path: str | Path) -> list[Syllable]:
     """解析 MIDI，返回按时间排序的 Syllable 列表。"""
     mid = mido.MidiFile(str(midi_path))
@@ -176,41 +223,8 @@ def parse_midi(midi_path: str | Path) -> list[Syllable]:
         for sy, text in zip(no_text, leftover):
             sy.text = text
 
-    # ---- 处理特殊记号 ----
-    cleaned: list[Syllable] = []
-    for sy in syllables:
-        token = sy.text.strip()
-        low = token.lower()
-        if token in ("-", "－", "–"):
-            sy.kind = "continuation"
-            sy.text = ""
-            cleaned.append(sy)
-        elif low in BREATH_TOKENS or low.startswith("br") and low[2:].isdigit():
-            sy.kind = "breath"
-            sy.text = ""
-            cleaned.append(sy)
-        elif token in ("", "？", "?"):
-            # 无发音的音符：按换气处理（闭口）
-            sy.kind = "breath"
-            sy.text = ""
-            cleaned.append(sy)
-        else:
-            sy.text = token
-            cleaned.append(sy)
-
-    cleaned.sort(key=lambda s: s.start)
-
-    # 延音记号：把上一个正常音节的结束时间延伸到本音符结束，
-    # 中间不产生新口型（本音符从列表中移除）。
-    merged: list[Syllable] = []
-    for sy in cleaned:
-        if sy.kind == "continuation" and merged:
-            prev = merged[-1]
-            prev.end = sy.end
-            continue
-        merged.append(sy)
-
-    return merged
+    # ---- 处理特殊记号 + 延音合并 ----
+    return finalize_syllables(syllables)
 
 
 def replace_lyrics(syllables: list[Syllable], lyric_units: list[str]) -> list[Syllable]:

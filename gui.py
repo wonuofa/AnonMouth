@@ -57,7 +57,10 @@ from lipsync.audio_player import load_audio_pcm
 from lipsync.config import DEFAULT_CONFIG
 from lipsync.overrides import OverrideTable
 from lipsync.g2p import text_to_morae
-from lipsync.midi_parser import parse_midi
+from lipsync.project_parser import (
+    KIND_LABEL, PROJECT_EXTS, SCORE_EXTS, ProjectError,
+    load_track, parse_project,
+)
 from lipsync.renderer import (
     Assets, _blink_windows, compose_frame, get_media_duration, render,
     subprocess_quiet_kwargs,
@@ -339,7 +342,7 @@ def scan_project_folder(folder) -> dict:
     for p in sorted(folder.iterdir()):
         if p.is_file():
             ext = p.suffix.lower()
-            if ext in (".mid", ".midi", ".ust", ".ustx") and not spec["midi"]:
+            if ext in SCORE_EXTS and not spec["midi"]:
                 spec["midi"] = str(p)
             elif ext in (".srt", ".vtt", ".lrc") and not spec["subtitle"]:
                 spec["subtitle"] = str(p)   # 无乐谱时可用字幕（含上次导出的 .对齐.srt）
@@ -704,6 +707,43 @@ def apply_advanced(cfg: dict, adv: dict, factor: float) -> None:
     ap["target"] = {"旋转速度": "spin_rate", "整体缩放": "scale"}.get(
         adv.get("pulse_target"), "bounce_amp")
 
+    # ---- 力度响应（旧配置，保留兼容）----
+    dy = cfg.setdefault("dynamics", {})
+    dy["enabled"] = bool(adv.get("dyn_enabled", True))
+    dy["mouth"] = _num(adv.get("dyn_mouth"), 0.35, float, 0, 1.5)
+    dy["bounce"] = _num(adv.get("dyn_bounce"), 0.5, float, 0, 2.0)
+    dy["smooth"] = _num(adv.get("dyn_smooth"), 0.06, float, 0, 0.5)
+
+    # ---- 参数映射（任意工程参数 → 任意动画通道）----
+    mod = cfg.setdefault("modulation", {})
+    mod["enabled"] = bool(adv.get("mod_enabled", True))
+    mod["smooth"] = _num(adv.get("mod_smooth"), 0.06, float, 0, 0.5)
+    # mod_links 没传（CLI / 测试 / 旧工程）时保留默认映射，不要清空
+    raw_links = adv.get("mod_links")
+    if raw_links is not None:
+        if isinstance(raw_links, str):
+            try:
+                raw_links = json.loads(raw_links)
+            except Exception:
+                raw_links = []
+        targets = {"mouth", "mouth_h", "bounce", "body", "breath", "spin"}
+        clean_links = []
+        for item in (raw_links or []):
+            if not isinstance(item, dict):
+                continue
+            src = str(item.get("src") or "").strip()
+            tgt = str(item.get("target") or "").strip()
+            if not src or tgt not in targets:
+                continue
+            try:
+                gain = float(item.get("gain") or 0)
+            except (TypeError, ValueError):
+                continue
+            if abs(gain) < 1e-6:
+                continue
+            clean_links.append({"src": src, "target": tgt, "gain": gain})
+        mod["links"] = clean_links
+
     # ---- 口型 ----
     cfg["mouth"]["scale"] = _num(adv.get("mouth_scale"), 0.9, float, 0.1, 5)
     cfg["mouth"]["stretch_x"] = _num(adv.get("mouth_stretch_x"), 100.0, float, 10, 400) / 100.0
@@ -804,6 +844,289 @@ def build_config(spec: dict, anchor: tuple[float, float], language: str) -> dict
     return cfg
 
 
+class TrackChooserDialog(tk.Toplevel):
+    """多轨工程选择：这次用哪一条轨道做口型。
+
+    SVP / VPR / VSQX 里通常同时有人声、和声、贝斯、吉他。
+    默认会猜一条「有人声、而且没被 Render 关掉」的轨道，用户也可以自己换。
+    """
+
+    def __init__(self, master, project, current: int = 0):
+        super().__init__(master)
+        self.project = project
+        self.result: int | None = None
+        self.title(f"选择轨道 · {project.kind_label}")
+        self.resizable(False, False)
+        self.transient(master)
+
+        ttk.Label(
+            self,
+            text=f"{Path(project.path).name}　共 {len(project.tracks)} 条轨道，"
+                 "选一条用于这次的口型动画：",
+            padding=(12, 10, 12, 4)).pack(anchor="w")
+
+        body = ttk.Frame(self, padding=(12, 0))
+        body.pack(fill="both", expand=True)
+        height = max(4, min(14, len(project.tracks)))
+        self.listbox = tk.Listbox(body, width=76, height=height,
+                                  font=("Microsoft YaHei UI", 9),
+                                  activestyle="dotbox", exportselection=False)
+        self.listbox.pack(side="left", fill="both", expand=True)
+        sb = ttk.Scrollbar(body, orient="vertical", command=self.listbox.yview)
+        sb.pack(side="right", fill="y")
+        self.listbox.configure(yscrollcommand=sb.set)
+
+        for i, tr in enumerate(project.tracks):
+            text = f"{i + 1}. {tr.label}"
+            if not tr.notes:
+                text += "（无音符）"
+            self.listbox.insert("end", text)
+            if not tr.notes:
+                self.listbox.itemconfig(i, foreground="#9aa0a6")
+            elif tr.muted:
+                self.listbox.itemconfig(i, foreground="#b08968")
+
+        self.listbox.bind("<<ListboxSelect>>", lambda _e: self._update_info())
+        self.listbox.bind("<Double-Button-1>", lambda _e: self._confirm())
+
+        self.info_var = tk.StringVar(value="")
+        ttk.Label(self, textvariable=self.info_var, foreground="#6a737d",
+                  font=("Microsoft YaHei UI", 8), justify="left",
+                  wraplength=560, padding=(12, 6, 12, 0)).pack(anchor="w")
+
+        for w in project.warnings[:3]:
+            ttk.Label(self, text="· " + w, foreground="#b08968",
+                      font=("Microsoft YaHei UI", 8), wraplength=560,
+                      padding=(12, 0)).pack(anchor="w")
+
+        ops = ttk.Frame(self, padding=(12, 8, 12, 12))
+        ops.pack(fill="x")
+        ttk.Button(ops, text="取消", command=self.destroy).pack(side="right", padx=(6, 0))
+        ttk.Button(ops, text="用这条轨道", style="Accent.TButton",
+                   command=self._confirm).pack(side="right")
+
+        pick = current if 0 <= current < len(project.tracks) else 0
+        if not project.tracks[pick].notes:
+            pick = _suggest_track(project)
+        self.listbox.selection_set(pick)
+        self.listbox.see(pick)
+        self._update_info()
+        # 先让窗口真正显示，再抢焦点：否则可能开在主窗后面，看起来像“没反应”
+        self.update_idletasks()
+        self.lift()
+        self.grab_set()
+        self.focus_force()
+        # 再抬一次：主窗若在 grab 后才重绘，会把对话框压下去
+        self.after(120, lambda: _safe_lift(self))
+
+    def _update_info(self):
+        sel = self.listbox.curselection()
+        if not sel:
+            self.info_var.set("")
+            return
+        tr = self.project.tracks[sel[0]]
+        bits = []
+        if tr.singer:
+            bits.append(f"音色：{tr.singer}")
+        bits.append(f"音符：{len(tr.notes)}")
+        bits.append(f"时长：{tr.duration:.1f} 秒")
+        if tr.dynamics_points:
+            rng = ""
+            if tr.dynamics_range:
+                rng = f"（{tr.dynamics_range[0]:.0f}~{tr.dynamics_range[1]:.0f}）"
+            bits.append(f"力度曲线：{tr.dynamics_points} 点{rng}")
+        else:
+            bits.append("力度曲线：无（按 velocity / 中等处理）")
+        if tr.muted:
+            bits.append("Render 已关闭")
+        self.info_var.set("　".join(bits))
+
+    def _confirm(self):
+        sel = self.listbox.curselection()
+        if not sel:
+            return
+        if not self.project.tracks[sel[0]].notes:
+            messagebox.showinfo("这条轨道没有音符", "请选择有音符的轨道。", parent=self)
+            return
+        self.result = sel[0]
+        self.destroy()
+
+
+def _safe_lift(win):
+    """窗口还活着就再抬一次（延迟调用，防止被主窗压到后面）。"""
+    try:
+        if win.winfo_exists():
+            win.lift()
+            win.focus_force()
+    except tk.TclError:
+        pass
+
+
+def _suggest_track(project) -> int:
+    """猜一条最像「人声」的轨道。
+
+    判据不用"音符最多"——伴奏轨常拿一个占位歌词（du/la）铺一千多个音符。
+    真正的人声轨歌词种类多，所以先比「不同歌词的数量」，再比音符数；
+    被 Render 关掉的轨道排在同级之后。
+    """
+    with_notes = [t for t in project.tracks if t.notes]
+    if not with_notes:
+        return 0
+    active = [t for t in with_notes if not t.muted] or with_notes
+    return max(active, key=lambda t: (
+        len({s.text for s in t.notes if s.text}),
+        sum(1 for s in t.notes if s.kind == "normal"),
+        len(t.notes),
+    )).index
+
+
+def choose_project_track(parent, project, current: int = 0):
+    """弹出轨道选择框；返回选中索引，取消返回 None。"""
+    dlg = TrackChooserDialog(parent, project, current)
+    parent.wait_window(dlg)
+    return dlg.result
+
+
+# 动画通道（参数映射的目标）
+MOD_TARGETS = [
+    ("mouth", "嘴大小"),
+    ("mouth_h", "嘴高"),
+    ("bounce", "弹跳幅度"),
+    ("body", "整体缩放"),
+    ("breath", "呼吸幅度"),
+    ("spin", "旋转速度"),
+]
+MOD_TARGET_LABEL = dict(MOD_TARGETS)
+
+
+class ModMapDialog(tk.Toplevel):
+    """参数映射编辑器：工程参数 → 动画通道，按幅度调。
+
+    每一行是「源参数 → 目标通道 ×幅度」。同一个通道被多行命中时相乘，
+    所以可以把"张力"和"力度"叠在同一个弹跳上。
+    """
+
+    def __init__(self, master, sources, links):
+        super().__init__(master)
+        self.title("参数映射")
+        self.resizable(False, False)
+        self.transient(master)
+        self.result = None
+
+        # (key, 显示名)；显示名里带点数，方便判断这条曲线值不值得用
+        self.sources = list(sources) or [("velocity", "音符力度")]
+        self.src_keys = [k for k, _ in self.sources]
+        self.src_labels = [f"{lab}" for _, lab in self.sources]
+        self.tgt_keys = [k for k, _ in MOD_TARGETS]
+        self.tgt_labels = [f"{lab}" for _, lab in MOD_TARGETS]
+
+        ttk.Label(self, text="把工程里的参数映射到动画通道。幅度 0.35 表示"
+                            "最弱/最强时该通道相差 ±35%。",
+                  padding=(12, 10, 12, 2), foreground="#6a737d",
+                  wraplength=520, justify="left").pack(anchor="w")
+
+        self.avail_var = tk.StringVar()
+        ttk.Label(self, textvariable=self.avail_var, padding=(12, 0, 12, 4),
+                  foreground="#3a7bd5", font=("Microsoft YaHei UI", 8),
+                  wraplength=560, justify="left").pack(anchor="w")
+
+        header = ttk.Frame(self, padding=(12, 0))
+        header.pack(fill="x")
+        ttk.Label(header, text="源参数", width=26).pack(side="left")
+        ttk.Label(header, text="目标通道", width=14).pack(side="left")
+        ttk.Label(header, text="幅度", width=8).pack(side="left")
+
+        self.rows_box = ttk.Frame(self, padding=(12, 0))
+        self.rows_box.pack(fill="x")
+        self.rows = []
+
+        for link in (links if isinstance(links, list) else []):
+            if isinstance(link, dict):
+                self._add_row(link)
+
+        add = ttk.Frame(self, padding=(12, 6))
+        add.pack(fill="x")
+        ttk.Button(add, text="+ 添加映射", command=lambda: self._add_row({})).pack(side="left")
+
+        ops = ttk.Frame(self, padding=(12, 4, 12, 12))
+        ops.pack(fill="x")
+        ttk.Button(ops, text="取消", command=self.destroy).pack(side="right", padx=(6, 0))
+        ttk.Button(ops, text="确定", style="Accent.TButton",
+                   command=self._confirm).pack(side="right")
+
+        self._refresh_avail()
+        self.update_idletasks()
+        self.lift()
+        self.grab_set()
+        self.focus_force()
+        # 再抬一次：主窗若在 grab 后才重绘，会把对话框压下去
+        self.after(120, lambda: _safe_lift(self))
+
+    def _refresh_avail(self):
+        if not self.sources:
+            self.avail_var.set("当前乐谱没有参数曲线（只有音符力度可用）")
+            return
+        self.avail_var.set("可用参数：" + "、".join(self.src_labels))
+
+    def _add_row(self, link: dict):
+        src = str(link.get("src") or self.src_keys[0])
+        if src not in self.src_keys:
+            # 工程换了，旧映射里的参数可能已经不存在：保留但标注
+            self.src_keys.append(src)
+            self.src_labels.append(f"{src}（当前工程没有）")
+        tgt = str(link.get("target") or "mouth")
+        if tgt not in self.tgt_keys:
+            tgt = "mouth"
+        try:
+            gain = float(link.get("gain") or 0.3)
+        except (TypeError, ValueError):
+            gain = 0.3
+
+        row = ttk.Frame(self.rows_box)
+        row.pack(fill="x", pady=1)
+        src_var = tk.StringVar(value=self.src_labels[self.src_keys.index(src)])
+        tgt_var = tk.StringVar(value=MOD_TARGET_LABEL.get(tgt, tgt))
+        gain_var = tk.StringVar(value=f"{gain:g}")
+
+        cb_src = ttk.Combobox(row, textvariable=src_var, values=self.src_labels,
+                              state="readonly", width=25)
+        cb_src.pack(side="left")
+        cb_tgt = ttk.Combobox(row, textvariable=tgt_var, values=self.tgt_labels,
+                              state="readonly", width=13)
+        cb_tgt.pack(side="left", padx=6)
+        ttk.Entry(row, textvariable=gain_var, width=6).pack(side="left")
+        item = {"frame": row, "src": src_var, "tgt": tgt_var, "gain": gain_var,
+                "src_cb": cb_src, "tgt_cb": cb_tgt}
+
+        def _remove():
+            row.destroy()
+            if item in self.rows:
+                self.rows.remove(item)
+
+        ttk.Button(row, text="删除", width=5, command=_remove).pack(side="left", padx=6)
+        self.rows.append(item)
+
+    def _confirm(self):
+        out = []
+        for item in self.rows:
+            src_label = item["src"].get()
+            tgt_label = item["tgt"].get()
+            try:
+                src = self.src_keys[self.src_labels.index(src_label)]
+            except ValueError:
+                continue
+            tgt = next((k for k, v in MOD_TARGETS if v == tgt_label), None)
+            if not tgt:
+                continue
+            try:
+                gain = float(item["gain"].get())
+            except ValueError:
+                continue
+            out.append({"src": src, "target": tgt, "gain": round(gain, 3)})
+        self.result = out
+        self.destroy()
+
+
 class _QueueWriter(io.TextIOBase):
     """把 print 输出按行转发到界面日志框（后台渲染线程里的 print 默认用户看不见）。"""
 
@@ -851,15 +1174,36 @@ def prepare_timeline(spec, anchor, language, log=lambda s: None):
     from lipsync.audio_env import attach_audio_envelope
     attach_audio_envelope(cfg, spec.get("audio"), log)
 
+    proj_curves: dict = {}
+    proj_channels: dict = {}
     if spec.get("midi"):
-        ext = Path(spec["midi"]).suffix.lower()
-        if ext in (".ust", ".ustx"):
-            from lipsync.ust_parser import parse_sequence
-            syllables = parse_sequence(spec["midi"])
-            log(f"UST/USTX：{len(syllables)} 个音符")
-        else:
-            syllables = parse_midi(spec["midi"])
-            log(f"MIDI：{len(syllables)} 个音符")
+        # 统一走工程解析：MIDI / UST / SVP / VPR / VSQX 都返回「多轨道 + 参数曲线」
+        track_index = int(spec.get("midi_track") or 0)
+        track = load_track(spec["midi"], track_index)
+        syllables = track.notes
+        kind = Path(spec["midi"]).suffix.lower()
+        label = KIND_LABEL.get(
+            {".svp": "svp", ".vpr": "vpr", ".vsqx": "vsqx", ".vsq": "vsq",
+             ".ust": "ust", ".ustx": "ustx"}.get(kind, "midi"), "乐谱")
+        source = f"{label} · 轨道「{track.name or track_index + 1}」"
+        log(f"{source}：{len(syllables)} 个音符，{track.duration:.1f} 秒")
+        if track.dynamics_points:
+            rng = ""
+            if track.dynamics_range:
+                lo, hi = track.dynamics_range
+                rng = f"（{lo:.0f}~{hi:.0f}）"
+            log(f"力度曲线：{track.dynamics_points} 个点{rng}")
+        elif any(abs(float(getattr(s, "velocity", 0.5)) - 0.5) > 1e-6
+                 for s in syllables):
+            log("力度：按音符 velocity 计算（工程里没有力度曲线）")
+        proj_curves = dict(getattr(track, "curves", {}) or {})
+        proj_channels = dict(getattr(track, "channels", {}) or {})
+        if proj_curves or proj_channels:
+            from lipsync.project_parser import param_label
+            names = list(proj_curves) + list(proj_channels)
+            shown = "、".join(f"{param_label(n)}({n})" for n in names[:10])
+            more = f" 等 {len(names)} 个" if len(names) > 10 else ""
+            log(f"可用参数：{shown}{more}")
     elif spec.get("subtitle"):
         # 字幕文件（SRT/VTT/LRC）：时间轴直接来自字幕，跳过 ASR
         from lipsync.srt_parser import parse_subtitles
@@ -885,6 +1229,14 @@ def prepare_timeline(spec, anchor, language, log=lambda s: None):
                 sy.start = max(0.0, sy.start)
                 kept.append(sy)
         syllables = kept
+
+        def _shift(t: float) -> float:
+            return t * scale + offset
+
+        proj_curves = {k: [(_shift(t), v) for t, v in pts]
+                       for k, pts in proj_curves.items()}
+        proj_channels = {k: [(_shift(a), _shift(b), v) for a, b, v in segs]
+                         for k, segs in proj_channels.items()}
         log(f"时间校准：偏移 {offset:+.3f}s，倍率 ×{scale:.3f}")
 
     phrased = []
@@ -900,7 +1252,8 @@ def prepare_timeline(spec, anchor, language, log=lambda s: None):
     else:
         duration = max(sy.end for sy in syllables) + tail
 
-    timeline = build_timeline(phrased, duration, cfg)
+    timeline = build_timeline(phrased, duration, cfg,
+                              curves=proj_curves, channels=proj_channels)
     log(f"时间轴：{len(timeline.intervals)} 个口型片段，时长 {duration:.2f} 秒")
 
     # 应用帧级覆盖（来自时间轴编辑器的工程数据）
@@ -1210,6 +1563,8 @@ PRESET_KEYS = [
     "spin_enabled", "spin_period",
     "kf_enabled", "kf_period", "kf_ease", "kf_amp",
     "pulse_enabled", "pulse_target", "pulse_gain", "pulse_smooth",
+    "dyn_enabled", "dyn_mouth", "dyn_bounce", "dyn_smooth",
+    "mod_enabled", "mod_links", "mod_smooth",
     "vowel_variant", "variant_min_dur", "variant_switch_at",
     "heat_enabled", "heat_min_dur", "heat_gap", "heat_lead", "heat_hold",
     "heat_stretch", "heat_color_max", "heat_release", "heat_overshoot",
@@ -1364,6 +1719,8 @@ class App:
             "audio": None, "eyes": None, "subtitle": None, "blink": None,
             "mode": "overlay", "full_shapes": None, "closed_eye_shapes": None,
             "custom_shapes": None,
+            # 多轨工程（SVP/VPR/VSQX）：这次用第几条轨道做口型
+            "midi_track": 0,
         }
         self.msg_q = queue.Queue()
         self.cancel_event = threading.Event()
@@ -1387,6 +1744,16 @@ class App:
             "mouth_mirror": tk.BooleanVar(value=False),
             "mouth_scales": tk.StringVar(value="{}"),
             "mouth_rotation": tk.StringVar(value="0"),
+            "dyn_enabled": tk.BooleanVar(value=True),
+            "dyn_mouth": tk.StringVar(value="0.35"),
+            "dyn_bounce": tk.StringVar(value="0.5"),
+            "dyn_smooth": tk.StringVar(value="0.06"),
+            "mod_enabled": tk.BooleanVar(value=True),
+            "mod_smooth": tk.StringVar(value="0.06"),
+            "mod_links": tk.StringVar(value=json.dumps(
+                [{"src": "velocity", "target": "mouth", "gain": 0.35},
+                 {"src": "velocity", "target": "bounce", "gain": 0.5}],
+                ensure_ascii=False)),
             "char_scale": tk.StringVar(value="0.9"),
             "char_dx": tk.StringVar(value="0"),
             "char_dy": tk.StringVar(value="0"),
@@ -1467,12 +1834,17 @@ class App:
             v.trace_add("write", self._on_params_changed)
         self.language.trace_add("write", self._on_params_changed)
         self._load_settings()
+        # 设置文件不存在/被清掉时，自动从桌面找一套完整素材，避免右栏一片空白
+        if self._auto_recover_assets():
+            self._append_log("（如果这不是你要的素材，在上方「素材」里重新选）")
+            self._maybe_prepare_embedded()   # 先出演示预览，别留空白
         # 按实际内容确定窗口大小，避免高级参数面板被裁切
         root.update_idletasks()
         _sw = root.winfo_screenwidth()
         _sh = root.winfo_screenheight()
         _w = min(root.winfo_reqwidth(), int(_sw * 0.92))
-        _h = min(root.winfo_reqheight(), int(_sh * 0.88))
+        # 右栏改成滚动容器后，"请求高度"会变小；给一个下限，别一开就憋在 600 高
+        _h = min(max(root.winfo_reqheight(), 780), int(_sh * 0.9))
         root.geometry(f"{_w}x{_h}")
         # 最小尺寸固定成可用的下限，不跟着内容膨胀（内容由滚动条兜底）
         root.minsize(min(880, _w), min(560, _h))
@@ -1606,7 +1978,7 @@ class App:
         rows = [
             ("character", "人物立绘 character.png", self._pick_character),
             ("mouth", "口型素材（mouth/ 或 character_X.png）", self._pick_mouth),
-            ("midi", "乐谱文件（MIDI / UST / USTX）", self._pick_midi),
+            ("midi", "乐谱/工程（MIDI / SVP / VPR / VSQX）", self._pick_midi),
             ("audio", "音频文件（会合成进 MP4 校验）", self._pick_audio),
             ("subtitle", "字幕/歌词文件 .srt/.vtt/.lrc（可选）", self._pick_subtitle),
         ]
@@ -1620,6 +1992,9 @@ class App:
                        command=lambda k=key: self._clear_file(k)
                        ).pack(side="right", padx=(0, 4))
             ttk.Button(row, text="选择...", command=cmd).pack(side="right")
+            if key == "midi":
+                ttk.Button(row, text="轨道...",
+                           command=self._reselect_track).pack(side="right", padx=(0, 4))
 
         ttk.Label(files, text="纯音频识别（无乐谱/字幕）需要 WhisperX 环境，"
                               "图形界面不提供；请提供乐谱或字幕文件（命令行仍可用 --audio）。",
@@ -1835,6 +2210,29 @@ class App:
                   wraplength=520, justify="left").pack(anchor="w", padx=6,
                                                        pady=(2, 2))
 
+        # ===== 参数映射区（工程参数 → 动画通道）=====
+        adv_mod = ttk.LabelFrame(
+            adv_container, text="参数映射区（工程参数 → 动画）", padding=(8, 4))
+        ttk.Checkbutton(
+            adv_mod, text="启用参数映射",
+            variable=self.adv_vars["mod_enabled"]).pack(anchor="w", padx=6)
+        mod_row = ttk.Frame(adv_mod)
+        mod_row.pack(fill="x", pady=(2, 0))
+        self.mod_summary_var = tk.StringVar(value="")
+        ttk.Label(mod_row, textvariable=self.mod_summary_var, foreground=accent,
+                  font=("Microsoft YaHei UI", 8), wraplength=400,
+                  justify="left").pack(side="left", padx=6)
+        ttk.Button(mod_row, text="参数映射...",
+                   command=self._open_mod_map).pack(side="right", padx=6)
+        mod_row2 = ttk.Frame(adv_mod)
+        mod_row2.pack(fill="x")
+        adv_entry(mod_row2, "mod_smooth", "平滑(秒)", width=5)
+        ttk.Label(adv_mod,
+                  text="把工程里的响度 / 张力 / 气声 / 口型开合等参数，按幅度映射到"
+                       "嘴大小、弹跳、整体缩放、呼吸、旋转速度。",
+                  foreground=sub, font=("Microsoft YaHei UI", 8),
+                  wraplength=520, justify="left").pack(anchor="w", padx=6, pady=(2, 2))
+
         # ===== 眨眼设置区 =====
         adv_blink = ttk.LabelFrame(adv_container, text="眨眼设置区", padding=(8, 4))
         adv_rows(adv_blink, [
@@ -1888,17 +2286,76 @@ class App:
         panels = [g_breath, g_bounce, g_spin, g_kf, g_pulse]
         if g_heat is not None:
             panels.append(g_heat)
-        panels += [adv_time, adv_blink, adv_render]
+        panels += [adv_time, adv_mod, adv_blink, adv_render]
         for i, p in enumerate(panels):
             p.pack(fill="x", padx=2, pady=(4 if i == 0 else 2, 0))
         self.adv_panels = [adv_container]
         self._apply_adv_collapse()
         self._refresh_preset_list()
+        self._refresh_mod_summary()
 
         # ---- 右栏：常驻时间轴面板（素材就绪后自动加载） ----
+        # 用滚动容器包住：预览保持大图（宽度贴合），时间轴/播放/口型覆盖在下方滚动查看。
+        # 这样窗口高度不够时，控件不会再被顶到可视区外。
         from timeline_editor import TimelinePanel
-        self.timeline_panel = TimelinePanel(right, self)
-        self.timeline_panel.pack(fill="both", expand=True)
+        right_wrap = ttk.Frame(right)
+        right_wrap.pack(fill="both", expand=True)
+        ttk.Label(right_wrap,
+                  text="↓ 向下滚动可看到：时间轴条 / 播放控制 / 口型覆盖",
+                  foreground=sub, font=("Microsoft YaHei UI", 8)
+                  ).pack(side="top", anchor="w", padx=8, pady=(2, 0))
+        scroll_host = ttk.Frame(right_wrap)
+        scroll_host.pack(fill="both", expand=True)
+        self._right_scroll = tk.Canvas(scroll_host, highlightthickness=0,
+                                       bg="#ffffff", takefocus=0)
+        _vsb = ttk.Scrollbar(scroll_host, orient="vertical",
+                             command=self._right_scroll.yview)
+        self._right_scroll.configure(yscrollcommand=_vsb.set)
+        _vsb.pack(side="right", fill="y")
+        self._right_scroll.pack(side="left", fill="both", expand=True)
+
+        self.timeline_panel = TimelinePanel(self._right_scroll, self)
+        self.timeline_panel.scrollable = True
+        _win = self._right_scroll.create_window(
+            (0, 0), window=self.timeline_panel, anchor="nw")
+
+        def _sync_scroll(_e=None):
+            try:
+                self._right_scroll.configure(
+                    scrollregion=self._right_scroll.bbox("all"))
+            except tk.TclError:
+                pass
+
+        def _sync_width(e):
+            try:
+                self._right_scroll.itemconfigure(_win, width=e.width)
+            except tk.TclError:
+                pass
+            _sync_scroll()
+            # 视口尺寸变了 → 让面板按新尺寸重新适配预览（内部有 500ms 防抖）
+            try:
+                self.timeline_panel._on_panel_resize()
+            except Exception:
+                pass
+
+        self._right_scroll.bind("<Configure>", _sync_width)
+        self.timeline_panel.bind("<Configure>", _sync_scroll)
+
+        def _right_wheel(e):
+            """指针在右栏里才滚动；预览画布拖嘴时它自己 return break，不会走到这里。"""
+            try:
+                wdg = self.root.winfo_containing(e.x_root, e.y_root)
+            except Exception:
+                return
+            node = wdg
+            while node is not None:
+                if node is self._right_scroll:
+                    self._right_scroll.yview_scroll(
+                        -1 if getattr(e, "delta", 0) > 0 else 1, "units")
+                    return "break"
+                node = getattr(node, "master", None)
+
+        self.root.bind_all("<MouseWheel>", _right_wheel, add="+")
 
         # ---- 底部通栏：全部 side="bottom"（先 pack 的贴最底）----
         # 从下往上：日志 → 状态 → 进度 → 按钮 → 输出路径
@@ -1965,6 +2422,7 @@ class App:
                 "full_shapes": self.spec.get("full_shapes"),
                 "closed_eye_shapes": self.spec.get("closed_eye_shapes"),
                 "custom_shapes": self.spec.get("custom_shapes"),
+                "midi_track": self.spec.get("midi_track", 0),
             },
             "keyframe": dict(self.kf_points),
         }
@@ -2017,6 +2475,10 @@ class App:
                     restored.append(k)
             if spec.get("mode") in ("overlay", "swap"):
                 self.spec["mode"] = spec["mode"]
+            try:
+                self.spec["midi_track"] = int(spec.get("midi_track") or 0)
+            except (TypeError, ValueError):
+                self.spec["midi_track"] = 0
             for k in ("full_shapes", "closed_eye_shapes"):
                 mp = spec.get(k)
                 if isinstance(mp, dict):
@@ -2025,6 +2487,16 @@ class App:
             for k in restored:
                 if not (k == "mouth" and self.spec.get("mode") == "swap"):
                     self.vars[k].set(Path(self.spec[k]).name)
+            if "midi" in restored:
+                # 多轨工程：把恢复的轨道名也显示出来
+                try:
+                    _proj = parse_project(self.spec["midi"])
+                    _idx = int(self.spec.get("midi_track") or 0)
+                    _tr = _proj.tracks[max(0, min(_idx, len(_proj.tracks) - 1))]
+                    self.vars["midi"].set(
+                        f"{Path(self.spec['midi']).name} · {_tr.name}")
+                except Exception:
+                    pass
             if isinstance(data.get("adv_collapsed"), bool):
                 self.adv_collapsed.set(data["adv_collapsed"])
                 self._apply_adv_collapse()
@@ -2049,6 +2521,9 @@ class App:
             ovs = data.get("overrides")
             if ovs:
                 self._pending_settings_overrides = ovs
+            self._refresh_mod_summary()
+            if self._auto_recover_assets():
+                self._append_log("（如果这不是你要的素材，在上方「素材」里重新选）")
             self._maybe_prepare_embedded()
         except Exception:
             pass
@@ -2237,11 +2712,156 @@ class App:
             self.timeline_panel.reset()
 
     def _set(self, key, path):
+        if key == "midi" and path:
+            self._set_midi(path)
+            return
         self.spec[key] = path
         self.vars[key].set(Path(path).name if path else "未选择")
         if path:
             self._append_log(f"已选择 [{key}]: {path}")
         self._auto_output()
+        self._maybe_prepare_embedded()
+
+    def _set_midi(self, path):
+        """载入乐谱/工程文件：多轨工程先让用户选轨道，再落到 spec。"""
+        name = Path(path).name
+        try:
+            project = parse_project(path)
+        except ProjectError as exc:
+            self.vars["midi"].set(name)
+            self._append_log(f"乐谱解析失败：{exc}")
+            self.status_var.set(f"乐谱解析失败：{exc}")
+            return
+
+        with_notes = [t for t in project.tracks if t.notes]
+        if not with_notes:
+            self._append_log(f"{project.kind_label} 里没有音符", )
+            return
+
+        index = _suggest_track(project)
+        if len(with_notes) > 1:
+            picked = choose_project_track(self.root, project, index)
+            if picked is None:
+                self.status_var.set("已取消：没有切换乐谱")
+                return
+            index = picked
+
+        self.spec["midi"] = path
+        self.spec["midi_track"] = index
+        track = project.tracks[index]
+        self.vars["midi"].set(f"{name} · {track.name or f'轨道 {index + 1}'}")
+        self._append_log(
+            f"已载入 {project.kind_label}：{len(project.tracks)} 条轨道，"
+            f"选用「{track.name or index + 1}」（{len(track.notes)} 音符，"
+            f"{track.duration:.1f} 秒）")
+        for w in project.warnings[:4]:
+            self._append_log(w)
+        self.status_var.set(f"{project.kind_label} · {track.label}")
+        self._auto_output()
+        self._maybe_prepare_embedded()
+
+    # ---------------- 参数映射（工程参数 → 动画通道） ----------------
+
+    def _available_params(self) -> list[tuple[str, str]]:
+        """当前轨道能用的参数（用于映射下拉框）。"""
+        from lipsync.project_parser import param_label
+
+        out: list[tuple[str, str]] = [("velocity", "音符力度")]
+        path = self.spec.get("midi")
+        if not path:
+            return out
+        try:
+            proj = parse_project(path)
+            idx = int(self.spec.get("midi_track") or 0)
+            tr = proj.tracks[max(0, min(idx, len(proj.tracks) - 1))]
+        except Exception:
+            return out
+
+        info = getattr(tr, "param_info", {}) or {}
+        # 常用参数排前面（响度/力度 → 开口度 → 音色类 → 其它）
+        order = ["loudness", "dynamics", "velocity", "opening", "tension",
+                 "breathiness", "voicing", "gender", "toneShift", "accent", "decay"]
+
+        def _rank(k):
+            return (order.index(k) if k in order else len(order),
+                    info[k].get("kind") != "curve",
+                    -int(info[k].get("points") or 0), k)
+
+        keys = sorted(info, key=_rank)
+        for key in keys:
+            if key == "velocity":
+                continue
+            pts = info[key].get("points") or 0
+            kind = "曲线" if info[key].get("kind") == "curve" else "音符"
+            flat = "，恒定" if info[key].get("flat") else ""
+            out.append((key, f"{param_label(key)}（{kind} {pts}{flat}）"))
+        return out
+
+    def _refresh_mod_summary(self):
+        var = getattr(self, "mod_summary_var", None)
+        if var is None:
+            return
+        try:
+            links = json.loads(self.adv_vars["mod_links"].get() or "[]")
+        except Exception:
+            links = []
+        if not isinstance(links, list) or not links:
+            var.set("没有映射（动画不受工程参数影响）")
+            return
+        from lipsync.project_parser import param_label
+
+        bits = []
+        for item in links[:6]:
+            if not isinstance(item, dict):
+                continue
+            src = param_label(str(item.get("src") or "?"))
+            tgt = MOD_TARGET_LABEL.get(str(item.get("target")), item.get("target"))
+            try:
+                gain = float(item.get("gain") or 0) * 100
+            except (TypeError, ValueError):
+                gain = 0.0
+            bits.append(f"{src}→{tgt} {gain:.0f}%")
+        var.set("；".join(bits) + (" 等" if len(links) > 6 else ""))
+
+    def _open_mod_map(self):
+        try:
+            links = json.loads(self.adv_vars["mod_links"].get() or "[]")
+        except Exception:
+            links = []
+        if not isinstance(links, list):
+            links = []
+        dlg = ModMapDialog(self.root, self._available_params(), links)
+        self.root.wait_window(dlg)
+        if dlg.result is None:
+            return
+        self.adv_vars["mod_links"].set(json.dumps(dlg.result, ensure_ascii=False))
+        self._refresh_mod_summary()
+        self._append_log("参数映射：" + (self.mod_summary_var.get() or "无"))
+        self._on_params_changed()
+
+    def _reselect_track(self):
+        """重新挑轨道（已载入多轨工程时可用）。"""
+        path = self.spec.get("midi")
+        if not path:
+            messagebox.showinfo("还没有乐谱", "请先选择工程文件。")
+            return
+        try:
+            project = parse_project(path)
+        except ProjectError as exc:
+            messagebox.showerror("解析失败", str(exc))
+            return
+        if len([t for t in project.tracks if t.notes]) <= 1:
+            messagebox.showinfo("只有一条轨道", "这个文件里只有一条轨道，不用选。")
+            return
+        picked = choose_project_track(
+            self.root, project, int(self.spec.get("midi_track") or 0))
+        if picked is None:
+            return
+        self.spec["midi_track"] = picked
+        track = project.tracks[picked]
+        self.vars["midi"].set(f"{Path(path).name} · {track.name or f'轨道 {picked + 1}'}")
+        self._append_log(f"切换轨道 →「{track.name or picked + 1}」"
+                         f"（{len(track.notes)} 音符）")
         self._maybe_prepare_embedded()
 
     def _apply_scanned(self, found: dict):
@@ -2256,6 +2876,22 @@ class App:
             if k == "mouth" and found.get("mode") == "swap":
                 continue  # 口型行状态由 _refresh_mouth_status 统一显示
             self.vars[k].set(Path(v).name if v else "")
+        # 拖文件夹时如果带的是多轨工程：静默选一条最像人声的轨道
+        # （不弹窗打断扫描；想换轨道点「轨道...」）
+        midi_path = found.get("midi")
+        if midi_path and Path(midi_path).suffix.lower() in PROJECT_EXTS:
+            try:
+                _proj = parse_project(midi_path)
+                _idx = _suggest_track(_proj)
+                self.spec["midi_track"] = _idx
+                _tr = _proj.tracks[_idx]
+                self.vars["midi"].set(f"{Path(midi_path).name} · {_tr.name}")
+                if len([t for t in _proj.tracks if t.notes]) > 1:
+                    self._append_log(
+                        f"多轨工程：已默认选用「{_tr.name}」"
+                        f"（共 {len(_proj.tracks)} 条轨道，可点「轨道...」更换）")
+            except Exception:
+                self.spec["midi_track"] = 0
         self.spec["mode"] = found.get("mode", "overlay")
         self.spec["full_shapes"] = found.get("full_shapes")
         self.spec["closed_eye_shapes"] = found.get("closed_eye_shapes")
@@ -2360,7 +2996,16 @@ class App:
 
     def _pick_midi(self):
         p = filedialog.askopenfilename(
-            title="选择乐谱/工程文件", filetypes=[("MIDI / UTAU 工程", "*.mid *.midi *.ust *.ustx")])
+            title="选择乐谱 / 工程文件",
+            filetypes=[
+                ("全部支持", "*.mid *.midi *.ust *.ustx *.svp *.vpr *.vsqx *.vsq"),
+                ("Synthesizer V 工程", "*.svp"),
+                ("VOCALOID 5 工程", "*.vpr"),
+                ("VOCALOID 3/4 工程", "*.vsqx"),
+                ("VOCALOID 2 工程", "*.vsq"),
+                ("MIDI", "*.mid *.midi"),
+                ("UTAU 工程", "*.ust *.ustx"),
+            ])
         if p:
             self._set("midi", p)
 
@@ -2447,7 +3092,7 @@ class App:
                     self._apply_scanned(found_dir)
                 continue
             ext = p.suffix.lower()
-            if ext in (".mid", ".midi", ".ust", ".ustx"):
+            if ext in SCORE_EXTS:
                 self._set("midi", str(p))
             elif ext in (".srt", ".vtt", ".lrc"):
                 self._set("subtitle", str(p))
@@ -2864,8 +3509,19 @@ class App:
     def _load_demo_preview(self):
         """无乐谱时的演示模式：口型循环预览，弹跳/呼吸/眨眼实时生效。"""
         if not (self.spec.get("character") and self.spec.get("mouth")):
+            missing = []
+            if not self.spec.get("character"):
+                missing.append("人物立绘")
+            if not self.spec.get("mouth"):
+                missing.append("口型素材")
+            self._show_no_preview(
+                "还没有时间轴：缺少" + "、".join(missing) +
+                "\n\n在上方「素材」里选好后，这里会自动出现时间轴")
             return
         if self.spec.get("mode") == "swap" and not (self.spec.get("full_shapes")):
+            self._show_no_preview(
+                "当前是「整图切换」模式，但还没选口型立绘\n\n"
+                "在「素材」里把 A/I/U/E/O/闭嘴 六张立绘选上，或切回「贴嘴模式」")
             return
         if self.spec.get("mode") == "swap":
             anchor = None
@@ -2888,6 +3544,69 @@ class App:
             traceback.print_exc()
             self.status_var.set("预览加载失败：" + str(exc))
 
+    def _show_no_preview(self, reason: str):
+        """把“为什么没有时间轴”直接写到右栏和状态栏，避免一片空白。"""
+        self.status_var.set(reason.splitlines()[0])
+        panel = getattr(self, "timeline_panel", None)
+        if panel is not None and hasattr(panel, "show_placeholder"):
+            try:
+                panel.show_placeholder(reason)
+            except Exception:
+                pass
+
+    def _auto_recover_assets(self) -> bool:
+        """设置里没有素材时，去桌面找一套完整的贴嘴素材自动补上。
+
+        只扫桌面下一层文件夹（数量有限），必须同时具备立绘 + 至少 5 个口型，
+        取最近修改的那套。是为了避免"设置被清掉后右栏一片空白"。
+        """
+        if self.spec.get("character") and self.spec.get("mouth"):
+            return False
+        desktop = Path.home() / "Desktop"
+        if not desktop.is_dir():
+            return False
+        cands = []
+        try:
+            children = [q for q in desktop.iterdir() if q.is_dir()]
+        except OSError:
+            return False
+        for folder in children[:60]:
+            try:
+                found = scan_project_folder(folder)
+            except Exception:
+                continue
+            if found.get("mode") != "overlay":
+                continue
+            if not (found.get("character") and found.get("mouth")):
+                continue
+            try:
+                n = len(detect_mouth_folder(Path(found["mouth"])))
+            except Exception:
+                n = 0
+            if n < 5:
+                continue
+            try:
+                mt = folder.stat().st_mtime
+            except OSError:
+                mt = 0.0
+            cands.append((mt, found))
+        if not cands:
+            return False
+        cands.sort(key=lambda x: x[0], reverse=True)
+        found = cands[0][1]
+        self.spec["character"] = found["character"]
+        self.spec["blink"] = found.get("blink")
+        self.spec["mouth"] = found["mouth"]
+        self.spec["mode"] = "overlay"
+        self.vars["character"].set(Path(found["character"]).name)
+        self.vars["mouth"].set(Path(found["mouth"]).name)
+        self._refresh_mouth_status()
+        self._append_log(
+            f"已自动找回素材：{Path(found['character']).parent}"
+            f"（立绘 {Path(found['character']).name}，嘴型 "
+            f"{len(detect_mouth_folder(Path(found['mouth'])))} 个）")
+        return True
+
     def _maybe_prepare_embedded(self, force: bool = False):
         """素材就绪后自动加载右栏时间轴面板（后台线程，界面不卡）。
 
@@ -2898,6 +3617,14 @@ class App:
             self._prepare_pending = True
             return
         if not (self.spec.get("character") and self.spec.get("mouth")):
+            missing = []
+            if not self.spec.get("character"):
+                missing.append("人物立绘")
+            if not self.spec.get("mouth"):
+                missing.append("口型素材")
+            self._show_no_preview(
+                "还没有时间轴：缺少" + "、".join(missing) +
+                "\n\n在上方「素材」里选好后，这里会自动出现时间轴")
             return
         # 无乐谱/字幕：若纯音频但无 WhisperX 环境 → 演示模式 + 明确提示
         if not (self.spec.get("midi") or self.spec.get("subtitle")):
@@ -2913,6 +3640,9 @@ class App:
                 self._load_demo_preview()
                 return
         if self.spec.get("mode") == "swap" and not (self.spec.get("full_shapes")):
+            self._show_no_preview(
+                "当前是「整图切换」模式，但还没选口型立绘\n\n"
+                "在「素材」里把 A/I/U/E/O/闭嘴 六张立绘选上，或切回「贴嘴模式」")
             return
         # 锚点：整图切换不需要；贴嘴模式没有标定记录就提示用户先选乐谱或标定
         if self.spec.get("mode") == "swap":
@@ -2989,7 +3719,11 @@ class App:
                     cfg, syllables, timeline, duration, pcm,
                     keep_overrides=True, keep_time=True)
                 self.timeline_panel.apply_pending_overrides()
-                self._update_suggestions(timeline)
+                # 建议值算失败不影响预览本身（以前会把状态卡在“正在加载”）
+                try:
+                    self._update_suggestions(timeline)
+                except Exception:
+                    traceback.print_exc()
                 # 首次加载时恢复上次记住的覆盖表
                 if self._pending_settings_overrides is not None:
                     self.timeline_panel.overrides = OverrideTable.from_json(
@@ -2999,11 +3733,13 @@ class App:
                 self.status_var.set("时间轴预览已就绪（拖动时间轴 / 逐帧步进 / 改口型）")
             except Exception as exc:
                 traceback.print_exc()
-            # 准备期间又积累了新请求（连续设关键帧等）：补跑一次
+            # 准备期间又积累了新请求（连续设关键帧等）：补跑一次。
+            # 注意：这里不能写成"加载失败"——预览其实已经成功了，
+            # 只是参数又变了需要重建（以前会误报，看着像时间轴没了）。
             if getattr(self, "_prepare_pending", False):
                 self._prepare_pending = False
+                self.status_var.set("参数已变化，正在更新时间轴…")
                 self.root.after(10, lambda: self._maybe_prepare_embedded(force=True))
-                self.status_var.set("时间轴预览加载失败")
 
         self.root.after(100, poll)
 
@@ -3019,7 +3755,9 @@ class App:
         else:
             self._suggestions["breath_min_gap"] = v
             if self.adv_vars["breath_min_gap"].get().strip() == str(v):
-                self.breath_suggest_var.set("")
+                # 已经是建议值：也要给个反馈，否则看起来像"建议没了"
+                self.breath_suggest_var.set(
+                    f"呼吸最短停顿：{v}s（与这首歌的间隙分布相符）")
             else:
                 self.breath_suggest_var.set(
                     f"呼吸最短停顿：按这首歌的间隙分布，建议 {v}s（点这里应用）")
@@ -3038,7 +3776,8 @@ class App:
                 self.freq_suggest_var.set(
                     f"弹跳频率：这首歌 {bpm:.0f} BPM，建议 {fv}Hz（点这里应用）")
             else:
-                self.freq_suggest_var.set("")
+                self.freq_suggest_var.set(
+                    f"弹跳频率：{fv}Hz（与这首歌 {bpm:.0f} BPM 相符）")
         else:
             self.freq_suggest_var.set("")
             self._suggestions.pop("bounce_freq", None)

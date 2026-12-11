@@ -17,12 +17,22 @@ from PIL import Image, ImageTk
 
 from lipsync.overrides import FrameOverride, OverrideTable
 from lipsync.audio_player import AudioPlayer, SilentClock, load_audio_pcm
-from lipsync.renderer import Assets, compose_frame, _blink_windows
+from lipsync.renderer import (Assets, compose_frame, _blink_windows,
+                              _param_smoothed)
 from lipsync.timeline import Timeline
+from lipsync.project_parser import param_label
 
 PREVIEW_MAX_W = 960
 PREVIEW_MAX_H = 760
 UNDO_LIMIT = 100
+
+# 参数映射指示条：每行「映射 | 参数名 | 强度进度条 | → 通道 ±百分比」
+MOD_ROW_H = 26
+MOD_NAME_X = 46        # 参数名起点（左边是"映射"小标签）
+MOD_NAME_W = 120       # 进度条左边界
+MOD_RIGHT_W = 108      # 右侧「→ 通道 +44%」预留宽度
+MOD_TARGET_SHORT = {"mouth": "嘴大小", "mouth_h": "嘴高", "bounce": "弹跳",
+                    "body": "整体缩放", "breath": "呼吸", "spin": "旋转"}
 
 SHAPES = ["A", "I", "U", "E", "O", "closed"]
 SHAPE_LABEL = {"closed": "闭嘴"}
@@ -68,6 +78,7 @@ class TimelinePanel(ttk.Frame):
         self.blinks = []
         self._photo = None
         self._after_id = None
+        self._mod_sig = None      # 参数映射指示条：上次绘制的内容签名（避免每帧重画）
 
         # 演示模式（无乐谱时）：口型循环 + 定格
         self.demo_mode = False
@@ -88,10 +99,89 @@ class TimelinePanel(ttk.Frame):
         self._mouth_op = None          # 当前变换操作
         self._char_rect = None   # 预览坐标 (cx, cy, w, h)，每帧更新
 
+        self.scrollable = False   # 被 gui 套进滚动容器时置 True（预览用大图，靠滚动看下方控件）
+        self._fit_job = None      # 窗口尺寸变化的防抖任务
+        self._reload = None       # 当前加载方式（窗口变大/变小时重新适配）
         self._build_shell()
+        self.bind("<Configure>", self._on_panel_resize)
         self._after_id = self.after(33, self._tick)
 
     # ================= 状态 =================
+
+    def _on_panel_resize(self, event=None):
+        """窗口高度变化后，按新的可用高度重新适配预览（防抖 500ms）。"""
+        if event is not None and event.widget is not self:
+            return
+        if self._fit_job is not None:
+            try:
+                self.after_cancel(self._fit_job)
+            except tk.TclError:
+                pass
+        self._fit_job = self.after(500, self._apply_refit)
+
+    def _apply_refit(self):
+        self._fit_job = None
+        if getattr(self, "_reload", None) is None or not self.has_project():
+            return
+        try:
+            mw, mh = self._preview_limits()
+        except tk.TclError:
+            return
+        cfg = self.cfg
+        if not cfg:
+            return
+        p = min(1.0, mw / cfg["canvas"]["width"], mh / cfg["canvas"]["height"])
+        exp_w = int(round(cfg["canvas"]["width"] * p))
+        exp_h = int(round(cfg["canvas"]["height"] * p))
+        cur_w, cur_h = self.canvas.winfo_width(), self.canvas.winfo_height()
+        if cur_w > 10 and cur_h > 10 and abs(exp_w - cur_w) < 30 and abs(exp_h - cur_h) < 30:
+            return
+        try:
+            self._reload()
+        except Exception:
+            pass
+
+    def _preview_limits(self) -> tuple[int, int]:
+        """预览画布的最大尺寸：按右栏实际高度算，保证下面的时间轴条不被挤出窗口。
+
+        老代码用模块常量 960x760 写死，窗口一矮（<800px）就会把
+        时间轴条 / 播放控件顶到可视区外，看起来像"没有时间轴"。
+        """
+        w = h = 0
+        try:
+            w, h = self.winfo_width(), self.winfo_height()
+        except tk.TclError:
+            pass
+        if w <= 10 or h <= 10:      # 窗口还没映射：按屏幕估
+            w = int(self.winfo_screenwidth() * 0.5)
+            h = int(self.winfo_screenheight() * 0.42)
+        # 其余控件（info/播放条/时间轴条/口型覆盖/按钮）实际占的高度
+        reserved = 0
+        for child in self.winfo_children():
+            if child is self.canvas:
+                continue
+            try:
+                reserved += child.winfo_reqheight() + 6
+            except tk.TclError:
+                pass
+        if self.scrollable:
+            # 可滚动：宽度贴合可视区（不横向滚），高度贴合可视区（预览完整可见），
+            # 时间轴条 / 播放控件放在下面，向下滚一点就能看到。
+            vw = vh = 0
+            try:
+                vw, vh = self.master.winfo_width(), self.master.winfo_height()
+            except (AttributeError, tk.TclError):
+                pass
+            if vw <= 10:
+                vw = w if w > 10 else int(self.winfo_screenwidth() * 0.42)
+            if vh <= 10:
+                vh = int(self.winfo_screenheight() * 0.42)
+            return (max(240, min(PREVIEW_MAX_W, vw - 26)),
+                    max(180, min(PREVIEW_MAX_H, vh - 10)))
+
+        reserved = max(150, reserved) + 16
+        return (max(240, min(PREVIEW_MAX_W, w - 26)),
+                max(180, min(PREVIEW_MAX_H, h - reserved)))
 
     def has_project(self) -> bool:
         return self.cfg is not None
@@ -124,6 +214,13 @@ class TimelinePanel(ttk.Frame):
         self.info_var = tk.StringVar(value="")
         ttk.Label(self, textvariable=self.info_var,
                   font=("Consolas", 9)).pack(anchor="w", padx=10)
+
+        # 参数映射指示条（当前音符 → 参数强度 → 作用到哪个通道、放大/减弱多少）
+        self.mod_canvas = tk.Canvas(self, height=0, highlightthickness=0,
+                                    bg=self._panel_bg())
+        self.mod_canvas.pack(fill="x", padx=10, pady=0)
+        self.mod_canvas.bind("<Configure>",
+                             lambda _e: self._update_mod_bar(force=True))
 
         # 播放控制
         ctrl = ttk.Frame(self, padding=(8, 2, 8, 0))
@@ -282,9 +379,37 @@ class TimelinePanel(ttk.Frame):
         self.info_var.set("")
         self._rebuild_shape_buttons()
         self._set_enabled(False)
+        self._reserve_mod_height(None)
         self._draw_bar()
 
     # ================= 演示模式（无乐谱时） =================
+
+    def show_placeholder(self, text: str):
+        """素材/乐谱不齐时，在画布上明确写出缺什么，而不是留一片空白。"""
+        self.pause()
+        try:
+            self.player.close()
+        except Exception:
+            pass
+        self.cfg = None
+        self.base_timeline = None
+        self.effective = None
+        self.syllables = []
+        self.demo_mode = False
+        self.duration = 0.0
+        self._reload = None
+        c = self.canvas
+        try:
+            c.delete("all")
+            w = max(c.winfo_width(), PREVIEW_MAX_W)
+            h = max(c.winfo_height(), PREVIEW_MAX_H)
+            c.create_text(w / 2, h / 2, text=text, fill="#9aa0a6",
+                          width=max(200, w - 60),
+                          font=("Microsoft YaHei UI", 11), justify="center")
+        except tk.TclError:
+            pass
+        self._draw_bar()
+        self._reserve_mod_height(None)
 
     def load_demo(self, cfg):
         """无乐谱时的口型循环演示：弹跳/呼吸/眨眼/缩放全部实时生效。"""
@@ -305,10 +430,12 @@ class TimelinePanel(ttk.Frame):
         self.overrides = OverrideTable()
         self.undo_stack.clear()
         self.redo_stack.clear()
+        self._reserve_mod_height(cfg)      # 演示模式没有参数曲线 → 收起指示条
 
-        # 预览缩放
-        p = min(1.0, PREVIEW_MAX_W / cfg["canvas"]["width"],
-                PREVIEW_MAX_H / cfg["canvas"]["height"])
+        # 预览缩放（上限按右栏实际可用高度算，避免顶掉时间轴条）
+        mw, mh = self._preview_limits()
+        p = min(1.0, mw / cfg["canvas"]["width"],
+                mh / cfg["canvas"]["height"])
         self.pcfg = json.loads(json.dumps(cfg))
         if p < 1.0:
             from gui import _scale_cfg_inplace
@@ -333,6 +460,7 @@ class TimelinePanel(ttk.Frame):
         self._rebuild_shape_buttons()
         self._apply_demo_state()
         self.info_var.set("演示模式：口型循环 · 改左侧参数实时生效 · 选好乐谱后自动切换到时间轴")
+        self._reload = lambda: self.load_demo(cfg)
         self.play()
 
     # ================= 加载 / 重建（时间轴模式） =================
@@ -355,10 +483,12 @@ class TimelinePanel(ttk.Frame):
         self.base_timeline = timeline
         self.duration = duration
         self.fps = cfg["fps"]
+        self._reserve_mod_height(cfg)      # 先把映射指示条的高度占好，再算预览尺寸
 
-        # 预览缩放
-        p = min(1.0, PREVIEW_MAX_W / cfg["canvas"]["width"],
-                PREVIEW_MAX_H / cfg["canvas"]["height"])
+        # 预览缩放（上限按右栏实际可用高度算，避免顶掉时间轴条）
+        mw, mh = self._preview_limits()
+        p = min(1.0, mw / cfg["canvas"]["width"],
+                mh / cfg["canvas"]["height"])
         self.pcfg = json.loads(json.dumps(cfg))
         if p < 1.0:
             from gui import _scale_cfg_inplace
@@ -393,6 +523,9 @@ class TimelinePanel(ttk.Frame):
         self.auto_btn.configure(text="恢复自动")
         self._set_enabled(True)
         self._render_frame()
+        # 记住加载方式：窗口尺寸变化时按新高度重新适配
+        self._reload = lambda: self.load(cfg, syllables, timeline, duration,
+                                         pcm, keep_overrides=True, keep_time=True)
 
     # ================= 播放控制 =================
 
@@ -504,7 +637,162 @@ class TimelinePanel(ttk.Frame):
         except tk.TclError:
             pass
 
+    # ================= 参数映射指示条 =================
+
+    def _panel_bg(self) -> str:
+        try:
+            return ttk.Style().lookup("TFrame", "background") or "#f0f0f0"
+        except tk.TclError:
+            return "#f0f0f0"
+
+    def _mod_links(self, cfg: dict | None) -> list[dict]:
+        """当前配置里有效的映射（与渲染层 _modulations 的取舍保持一致）。"""
+        cfg = cfg or {}
+        mod = cfg.get("modulation") or {}
+        if not mod.get("enabled", True):
+            return []
+        links = mod.get("links")
+        if links is None:      # 旧配置：仅力度响应
+            dyn = cfg.get("dynamics") or {}
+            if dyn.get("enabled", True):
+                links = [{"src": "velocity", "target": "mouth",
+                          "gain": dyn.get("mouth", 0.35)},
+                         {"src": "velocity", "target": "bounce",
+                          "gain": dyn.get("bounce", 0.5)}]
+            else:
+                links = []
+        out = []
+        for link in links or []:
+            if not isinstance(link, dict):
+                continue
+            src = str(link.get("src") or "")
+            tgt = str(link.get("target") or "")
+            try:
+                gain = float(link.get("gain") or 0)
+            except (TypeError, ValueError):
+                continue
+            if src and tgt in MOD_TARGET_SHORT and gain:
+                out.append({"src": src, "target": tgt, "gain": gain})
+        return out
+
+    def _set_mod_height(self, h: int):
+        """改指示条高度（相同值不重复设置，避免 <Configure> 自激）。"""
+        c = getattr(self, "mod_canvas", None)
+        if c is None:
+            return
+        try:
+            if int(float(c.cget("height"))) != h:
+                c.configure(height=h)
+        except (tk.TclError, ValueError):
+            pass
+
+    def _reserve_mod_height(self, cfg: dict | None):
+        """先按行数把指示条高度占好，让 _preview_limits 算预览尺寸时算进去。"""
+        n = min(4, len(self._mod_links(cfg))) if not self.demo_mode else 0
+        self._set_mod_height(MOD_ROW_H * n + (2 if n else 0))
+        self._mod_sig = None
+
+    def _mod_rows(self) -> list[tuple[str, float | None, str, float, float]]:
+        """当前帧每条映射：(参数名, 参数值0~1|None, 通道, 乘数, 增益)。"""
+        if self.demo_mode or self.base_timeline is None:
+            return []
+        cfg = self.pcfg or {}
+        links = self._mod_links(cfg)
+        if not links:
+            return []
+        smooth = float((cfg.get("modulation") or {}).get("smooth", 0.06) or 0)
+        rows = []
+        for link in links:
+            v = _param_smoothed(self.base_timeline, link["src"], self.t, smooth)
+            f = None if v is None else max(
+                0.05, min(4.0, 1.0 + link["gain"] * (float(v) - 0.5) * 2.0))
+            rows.append((param_label(link["src"]),
+                         None if v is None else float(v),
+                         MOD_TARGET_SHORT[link["target"]], f, link["gain"]))
+        return rows
+
+    def _update_mod_bar(self, force: bool = False):
+        """画参数映射指示条：活动的强度进度条 + 通道 + 放大/减弱百分比。"""
+        c = getattr(self, "mod_canvas", None)
+        if c is None:
+            return
+        has = self.has_project()
+        cfg = self.pcfg or {}
+        links = self._mod_links(cfg) if has else []
+        rows = self._mod_rows() if links else []
+        try:
+            w = max(c.winfo_width(), 200)
+        except tk.TclError:
+            return
+        sig = (w, bool(has), bool(links),
+               tuple((r[0], None if r[1] is None else round(r[1], 3), r[2],
+                      None if r[3] is None else round(r[3], 3)) for r in rows))
+        if not force and sig == self._mod_sig:
+            return
+        self._mod_sig = sig
+
+        try:
+            c.delete("all")
+            if not has or self.demo_mode or not links:
+                self._set_mod_height(0)
+                return
+            rows = rows[:4]
+            self._set_mod_height(MOD_ROW_H * len(rows) + 2)
+            for i, (name, v, tgt, f, _gain) in enumerate(rows):
+                cy = i * MOD_ROW_H + MOD_ROW_H / 2 + 1
+                # 「映射」小标签：一眼看出这行是参数映射，不是别的状态
+                chip_c = "#5a6472"
+                if f is not None:
+                    chip_c = "#c0392b" if f > 1.02 else ("#2f6fd0" if f < 0.98 else "#5a6472")
+                c.create_rectangle(2, cy - 8, MOD_NAME_X - 6, cy + 8,
+                                   fill=chip_c, outline="")
+                c.create_text((2 + MOD_NAME_X - 6) / 2, cy, text="映射",
+                              font=("Microsoft YaHei UI", 8), fill="#ffffff")
+                c.create_text(MOD_NAME_X, cy, anchor="w", text=name,
+                              font=("Microsoft YaHei UI", 9), fill="#2b2f36")
+
+                bx0 = MOD_NAME_W
+                bx1 = max(bx0 + 52, w - MOD_RIGHT_W - 4)
+                bh = 13
+                c.create_rectangle(bx0, cy - bh / 2, bx1, cy + bh / 2,
+                                   fill="#e3e6eb", outline="")
+                # 50% 中性刻度：过这条线 = 放大，没过 = 减弱
+                mid = (bx0 + bx1) / 2
+                c.create_line(mid, cy - bh / 2, mid, cy + bh / 2, fill="#b3b8c0")
+                if v is None:
+                    c.create_text((bx0 + bx1) / 2, cy, text="这条轨道没有这个参数",
+                                  font=("Microsoft YaHei UI", 8), fill="#9aa0a6")
+                else:
+                    frac = max(0.0, min(1.0, v))
+                    lead = bx0 + (bx1 - bx0) * frac
+                    if frac > 0.002:
+                        c.create_rectangle(bx0, cy - bh / 2, lead, cy + bh / 2,
+                                           fill="#e04b3f" if frac > 0.5 else "#2f6fd0",
+                                           outline="")
+                    # 百分比：优先写在填充右侧（永远压不到色块上），
+                    # 满了就写进色块里用白字
+                    pct_txt = f"{frac * 100:.0f}%"
+                    if lead + 40 <= bx1:
+                        c.create_text(lead + 6, cy, anchor="w", text=pct_txt,
+                                      font=("Consolas", 9, "bold"), fill="#3a3f47")
+                    else:
+                        c.create_text(bx1 - 6, cy, anchor="e", text=pct_txt,
+                                      font=("Consolas", 9, "bold"), fill="#ffffff")
+
+                if f is None:
+                    right, rc = f"→ {tgt}", "#9aa0a6"
+                else:
+                    dp = (f - 1.0) * 100.0
+                    right = f"→ {tgt} {dp:+.0f}%"
+                    rc = ("#c0392b" if dp > 0.5 else
+                          ("#2f6fd0" if dp < -0.5 else "#6a737d"))
+                c.create_text(w - 6, cy, anchor="e", text=right,
+                              font=("Microsoft YaHei UI", 9, "bold"), fill=rc)
+        except tk.TclError:
+            pass
+
     def _update_info(self):
+        self._update_mod_bar()
         if self.demo_mode:
             hold = f" · 定格 {SHAPE_LABEL.get(self.demo_hold, self.demo_hold)}" if self.demo_hold else ""
             self.info_var.set(

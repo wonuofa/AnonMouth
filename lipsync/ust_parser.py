@@ -14,6 +14,7 @@ import json
 from bisect import bisect_right
 from pathlib import Path
 
+from .curves import Curve, relative_mapper
 from .midi_parser import Syllable
 
 # ============================================================================
@@ -25,6 +26,18 @@ from .romaji import romaji_to_kana as _romaji_to_kana
 def romaji_to_kana(text: str) -> str:
     """整段罗马音 → 平假名；无法完整转换时原样返回（保持 UST 旧的宽松语义）。"""
     return _romaji_to_kana(text) or text
+
+
+def _norm_lyric(text: str) -> str:
+    """UST 歌词规范化：罗马音转平假名，转不了就原样返回。
+
+    （v36 重构时这个函数被误删，导致 .ust 路径 NameError；
+    这里补回，并保持与 USTX 一致。）
+    """
+    s = text.strip()
+    if not s:
+        return ""
+    return romaji_to_kana(s)
 
 
 # ============================================================================
@@ -112,60 +125,121 @@ def _notes_to_syllables(notes: list[tuple[str, int]], tick_sec: float) -> list[S
 # .ustx（OpenUtau JSON 工程）
 # ============================================================================
 
-def parse_ustx(path: str | Path) -> list[Syllable]:
-    data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+def _load_ustx(path: str | Path) -> dict:
+    """读 USTX：先用 JSON，失败再按 YAML（OpenUtau 的正式格式就是 YAML）。"""
+    text = Path(path).read_text(encoding="utf-8-sig")
+    try:
+        data = json.loads(text)
+        if isinstance(data, dict):
+            return data
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        import yaml
+    except ImportError as exc:  # pragma: no cover - 环境缺依赖时给出可执行提示
+        raise ValueError(
+            "USTX 是 YAML 格式，需要先安装 pyyaml：pip install pyyaml") from exc
+    data = yaml.safe_load(text)
+    if not isinstance(data, dict):
+        raise ValueError("USTX 内容不是有效的工程文件")
+    return data
+
+
+def _parse_ustx_full(path: str | Path) -> tuple[list[Syllable], dict]:
+    """返回 (音节列表, 原始参数曲线 {abbr: [(秒, 原始值)]})。"""
+    data = _load_ustx(path)
+    resolution = float(data.get("resolution") or 480) or 480.0
 
     tempos = data.get("tempos") or [{"position": 0, "bpm": 120.0}]
-    events = sorted((int(t.get("position", 0)), float(t.get("bpm", 120.0)))
+    events = sorted((float(t.get("position", 0)), float(t.get("bpm", 120.0)))
                     for t in tempos)
     if events[0][0] > 0:
-        events.insert(0, (0, events[0][1]))
+        events.insert(0, (0.0, events[0][1]))
 
     ticks = [p for p, _ in events]
     bpms = [b for _, b in events]
     cum = [0.0]
     for i in range(1, len(events)):
-        cum.append(cum[-1] + (ticks[i] - ticks[i - 1]) * (60.0 / bpms[i - 1]) / 480.0)
+        cum.append(cum[-1] + (ticks[i] - ticks[i - 1]) * (60.0 / bpms[i - 1]) / resolution)
 
-    def conv(tick: int) -> float:
+    def conv(tick: float) -> float:
         i = bisect_right(ticks, tick) - 1
         if i < 0:
-            return tick * (60.0 / bpms[0]) / 480.0
-        return cum[i] + (tick - ticks[i]) * (60.0 / bpms[i]) / 480.0
+            return tick * (60.0 / bpms[0]) / resolution
+        return cum[i] + (tick - ticks[i]) * (60.0 / bpms[i]) / resolution
 
-    out: list[Syllable] = []
-    notes = []
-    for part in data.get("voiceParts") or []:
-        for n in part.get("notes") or []:
-            notes.append(n)
-    notes.sort(key=lambda n: int(n.get("position", 0)))
+    parts = data.get("voice_parts") or data.get("voiceParts") or []
+    notes: list[dict] = []
+    for part in parts:
+        notes.extend(part.get("notes") or [])
+    notes.sort(key=lambda n: float(n.get("position", 0)))
 
+    # 参数曲线：OpenUtau 里是 part.curves，abbr 是参数缩写（dyn / pitd / …）
+    raw_curves: dict[str, list[tuple[float, float]]] = {}
+    for part in parts:
+        for c in part.get("curves") or []:
+            abbr = str(c.get("abbr", "")).strip().lower()
+            if not abbr:
+                continue
+            xs = c.get("xs") or []
+            ys = c.get("ys") or []
+            raw_curves.setdefault(abbr, []).extend(
+                (conv(float(x)), float(y)) for x, y in zip(xs, ys))
+    dyn_pts = raw_curves.get("dyn") or raw_curves.get("dynamics") or []
+    dyn = Curve(dyn_pts) if dyn_pts else Curve([])
+
+    rows: list[tuple[float, float, dict]] = []
     for n in notes:
-        start = conv(int(n.get("position", 0)))
-        end = conv(int(n.get("position", 0)) + int(n.get("duration", 0)))
-        lyric = str(n.get("lyric") or "").strip()
-        low = lyric.lower()
+        pos = float(n.get("position", 0))
+        start = conv(pos)
+        end = conv(pos + float(n.get("duration", 0)))
         if end <= start:
             continue
+        rows.append((start, end, n))
+
+    sampled = [dyn.at((a + b) / 2.0, None) if dyn else None for a, b, _ in rows]
+    mapper = relative_mapper(sampled, spread_min=10.0) if dyn else (lambda _v: 0.5)
+
+    out: list[Syllable] = []
+    for k, (start, end, n) in enumerate(rows):
+        lyric = str(n.get("lyric") or "").strip()
+        low = lyric.lower()
         if low == "r" or lyric == "":
             continue  # ustx 里休止通常只是空隙；R 记法兼容
+        vel = mapper(sampled[k]) if sampled[k] is not None else 0.5
         if low in ("br", "breath"):
-            out.append(Syllable(text="", kind="breath", start=start, end=end, note=0))
+            out.append(Syllable(text="", kind="breath", start=start, end=end,
+                                note=0, velocity=vel))
         elif lyric in ("-", "－", "–", "+"):
             if out:
                 out[-1].end = end
             else:
-                out.append(Syllable(text="", kind="breath", start=start, end=end, note=0))
+                out.append(Syllable(text="", kind="breath", start=start, end=end,
+                                    note=0, velocity=vel))
         else:
             out.append(Syllable(text=_norm_lyric(lyric), kind="normal",
-                                start=start, end=end, note=int(n.get("tone", 0))))
-    return out
+                                start=start, end=end,
+                                note=int(n.get("tone", 0)), velocity=vel))
+    return out, raw_curves
+
+
+def parse_ustx(path: str | Path) -> list[Syllable]:
+    return _parse_ustx_full(path)[0]
+
+
+def parse_ustx_curves(path: str | Path) -> dict[str, list[tuple[float, float]]]:
+    """USTX 里的所有参数曲线（原始值，时间已换成秒）。"""
+    return _parse_ustx_full(path)[1]
 
 
 def read_sequence_tempo(path: str | Path) -> float | None:
     """读取乐谱文件的 BPM（MIDI tempo 事件 / UST Tempo / USTX tempos 首项）。"""
     ext = Path(path).suffix.lower()
     try:
+        # 工程文件（SVP / VPR / VSQX）：BPM 藏在各自的 tempo 表里
+        if ext in (".svp", ".vpr", ".vsqx"):
+            from .project_parser import project_tempo
+            return project_tempo(path)
         if ext == ".ust":
             for line in _decode_ust(Path(path).read_bytes()).splitlines():
                 line = line.strip()
@@ -173,7 +247,7 @@ def read_sequence_tempo(path: str | Path) -> float | None:
                     return float(line.partition("=")[2])
             return None
         if ext == ".ustx":
-            data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+            data = _load_ustx(path)
             tempos = data.get("tempos") or []
             return float(tempos[0].get("bpm")) if tempos else None
         from .midi_parser import read_midi_tempo

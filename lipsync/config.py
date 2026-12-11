@@ -170,6 +170,29 @@ DEFAULT_CONFIG = {
             "switch_at": 0.6,       # 切分位置（0.3~0.9）
         },
     },
+    # 力度响应：用工程文件里的力度（SynthV 的 Loudness / VOCALOID 的 DYN）
+    # 驱动嘴的大小和弹跳幅度。没有力度数据的乐谱（MIDI/字幕）不生效。
+    "dynamics": {
+        "enabled": True,
+        "mouth": 0.35,      # 嘴大小随力度变化：0.35 = 最弱↔最强相差 ±35%
+        "bounce": 0.5,      # 弹跳幅度随力度变化：0.5 = ±50%
+        "smooth": 0.06,     # 力度过渡的平滑时间（秒），避免逐音符硬切
+    },
+    # 参数映射：任意工程参数 → 任意动画通道。
+    # links 里每条是 {src: 参数名, target: 通道, gain: 幅度}；
+    # 同一通道被多条映射命中时相乘。src 可用：
+    #   velocity / opening（音符级）、loudness / tension / breathiness /
+    #   voicing / gender / toneShift / dynamics / pitchBend …
+    # target 可选：mouth（嘴大小）/ mouth_h（嘴高）/ bounce（弹跳幅度）/
+    #              body（整体缩放）/ breath（呼吸幅度）/ spin（旋转速度）
+    "modulation": {
+        "enabled": True,
+        "links": [
+            {"src": "velocity", "target": "mouth", "gain": 0.35},
+            {"src": "velocity", "target": "bounce", "gain": 0.5},
+        ],
+        "smooth": 0.06,
+    },
 }
 
 

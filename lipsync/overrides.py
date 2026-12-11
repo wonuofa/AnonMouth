@@ -126,6 +126,8 @@ class OverrideTable:
         return Timeline(
             intervals=_merge_adjacent(intervals),
             default_shape=timeline.default_shape,
+            # 手动改口型不该丢掉工程文件里的力度
+            levels=list(getattr(timeline, "levels", []) or []),
         )
 
     # ---------------- JSON ----------------

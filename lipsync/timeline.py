@@ -11,8 +11,9 @@
 from __future__ import annotations
 
 from bisect import bisect_right
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from .curves import Curve, Steps
 from .g2p import Mora
 from .midi_parser import Syllable
 from .visemes import Segment, mora_segments
@@ -30,6 +31,23 @@ class PhrasedSyllable:
 class Timeline:
     intervals: list[Segment]                      # 已按开始时间排序
     default_shape: str = "closed"
+    # 力度区间 (start, end, strength 0~1)：来自工程文件的力度曲线。
+    # 没有力度数据时为空列表，strength_at() 返回 draft 默认值 0.5。
+    levels: list[tuple[float, float, float]] = field(default_factory=list)
+    # 工程参数通道：name → Curve（连续）或 Steps（音符级阶梯），值域 0~1。
+    # 渲染层用它做「参数 → 动画通道」的自由映射。
+    params: dict[str, object] = field(default_factory=dict)
+
+    def param_at(self, name: str, t: float):
+        """取参数在 t 时刻的值（0~1）；没有这个参数返回 None。"""
+        src = self.params.get(name)
+        if src is None:
+            return None
+        return src.at(t, None)
+
+    @property
+    def param_names(self) -> list[str]:
+        return sorted(self.params)
 
     def shape_at(self, t: float) -> str:
         """查询 t 时刻应显示的口型。"""
@@ -44,13 +62,31 @@ class Timeline:
             return self.default_shape
         return shape
 
+    def strength_at(self, t: float) -> float:
+        """查询 t 时刻的力度（0~1，0.5 = 中等）。"""
+        if not self.levels:
+            return 0.5
+        starts = [lv[0] for lv in self.levels]
+        idx = bisect_right(starts, t) - 1
+        if idx < 0:
+            return 0.5
+        start, end, val = self.levels[idx]
+        if t >= end:
+            return 0.5
+        return val
+
     @property
     def end_time(self) -> float:
         return self.intervals[-1][1] if self.intervals else 0.0
 
 
-def build_timeline(phrased: list[PhrasedSyllable], total_duration: float, cfg: dict) -> Timeline:
-    """根据发音结果构建完整时间轴。"""
+def build_timeline(phrased: list[PhrasedSyllable], total_duration: float,
+                   cfg: dict, curves=None, channels=None) -> Timeline:
+    """根据发音结果构建完整时间轴。
+
+    curves / channels 来自工程文件解析（ProjectTrack.curves / .channels），
+    会一起挂到 Timeline.params，供渲染层做参数映射。
+    """
     timing = cfg["timing"]
     raw: list[Segment] = []
 
@@ -122,4 +158,39 @@ def build_timeline(phrased: list[PhrasedSyllable], total_duration: float, cfg: d
     from .vowel_variant import apply_variants
     merged = list(apply_variants(merged, cfg))
 
-    return Timeline(intervals=merged, default_shape=timing["default_shape"])
+    # ---- 力度区间（工程文件的力度曲线 → 每个音节的强弱）----
+    levels: list[tuple[float, float, float]] = []
+    for item in phrased:
+        sy = item.syllable
+        val = float(getattr(sy, "velocity", 0.5) or 0.5)
+        opening = getattr(sy, "opening", None)
+        if opening is not None:
+            # 口型开合本身就在描述"嘴张多大"，和力度各占一半权重
+            val = 0.5 * val + 0.5 * float(opening)
+        if sy.kind == "breath":
+            val = 0.5
+        levels.append((sy.start, sy.end, max(0.0, min(1.0, val))))
+    levels.sort(key=lambda x: x[0])
+
+    # ---- 参数通道 ----
+    params: dict[str, object] = {}
+    vel_segs = [(sy.start, sy.end, float(getattr(sy, "velocity", 0.5) or 0.5))
+                for item in phrased for sy in [item.syllable]]
+    if vel_segs and len({round(v, 6) for _, _, v in vel_segs}) > 1:
+        params["velocity"] = Steps(vel_segs)
+
+    open_segs = [(sy.start, sy.end, float(sy.opening))
+                 for item in phrased for sy in [item.syllable]
+                 if getattr(sy, "opening", None) is not None]
+    if open_segs and len({round(v, 6) for _, _, v in open_segs}) > 1:
+        params["opening"] = Steps(open_segs)
+
+    for name, pts in (curves or {}).items():
+        if pts:
+            params[name] = Curve(pts)
+    for name, segs in (channels or {}).items():
+        if segs:
+            params[name] = Steps(segs)
+
+    return Timeline(intervals=merged, default_shape=timing["default_shape"],
+                    levels=levels, params=params)

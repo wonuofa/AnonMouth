@@ -6,6 +6,7 @@ pypinyin>=0.50.0       # 中文 汉字→拼音（声母/韵母）
 pykakasi>=2.2.1        # 日文 汉字/片假名→平假名
 cmudict>=1.0.0         # 英文 词典（CMU ARPAbet，离线）
 imageio-ffmpeg>=0.4.9  # 自带 ffmpeg 二进制，用于编码 mp4/webm
+PyYAML>=6.0            # .ustx（OpenUtau）工程是 YAML 格式
 
 # ===== 可选依赖（仅音频路径需要，MIDI 用户不需要）=====
 # 音频文件自动识别歌词/逐字对齐时使用：

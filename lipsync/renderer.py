@@ -232,6 +232,68 @@ def _center_paste(base: Image.Image, overlay: Image.Image, cx: float, cy: float)
     base.alpha_composite(overlay, (x, y))
 
 
+MOD_TARGETS = ("mouth", "mouth_h", "bounce", "body", "breath", "spin")
+
+
+def _param_smoothed(timeline, name: str, t: float, smooth: float):
+    """取参数值，按 smooth 做三点平均（避免逐音符硬切）。"""
+    if smooth <= 0.001:
+        return timeline.param_at(name, t)
+    half = smooth / 2.0
+    vals = [timeline.param_at(name, t - half),
+            timeline.param_at(name, t),
+            timeline.param_at(name, t + half)]
+    vals = [v for v in vals if v is not None]
+    if not vals:
+        return None
+    return sum(vals) / len(vals)
+
+
+def _modulations(cfg: dict, timeline, t: float) -> dict[str, float]:
+    """参数 → 动画通道的映射结果。
+
+    cfg["modulation"]["links"] = [{"src": 参数名, "target": 通道, "gain": 幅度}]
+    返回值是各通道的乘数（1.0 = 不改变）。同一个通道被多条映射命中时相乘。
+    """
+    mod = cfg.get("modulation") or {}
+    if not mod.get("enabled", True):
+        return {}
+    links = mod.get("links")
+    if links is None:
+        # 兼容旧配置：仅力度响应
+        dyn = cfg.get("dynamics") or {}
+        links = []
+        if dyn.get("enabled", True):
+            links = [
+                {"src": "velocity", "target": "mouth", "gain": dyn.get("mouth", 0.35)},
+                {"src": "velocity", "target": "bounce", "gain": dyn.get("bounce", 0.5)},
+            ]
+    if not links:
+        return {}
+    smooth = float(mod.get("smooth", 0.06) or 0)
+    out: dict[str, float] = {}
+    for link in links:
+        if not isinstance(link, dict):
+            continue
+        src = str(link.get("src") or "")
+        tgt = str(link.get("target") or "")
+        if not src or tgt not in MOD_TARGETS:
+            continue
+        try:
+            gain = float(link.get("gain") or 0)
+        except (TypeError, ValueError):
+            gain = 0.0
+        if not gain:
+            continue
+        v = _param_smoothed(timeline, src, t, smooth)
+        if v is None:
+            continue
+        f = 1.0 + gain * (float(v) - 0.5) * 2.0
+        f = max(0.05, min(4.0, f))
+        out[tgt] = out.get(tgt, 1.0) * f
+    return out
+
+
 def _breath_transform(cfg: dict, t: float) -> float:
     """呼吸缩放：返回缩放系数（1.0 = 无呼吸）。
 
@@ -438,7 +500,7 @@ def _scale_anim_active(char_cfg: dict) -> bool:
     return False
 
 
-def _spin_transform(cfg: dict, t: float) -> tuple[float, bool]:
+def _spin_transform(cfg: dict, t: float, rate: float = 1.0) -> tuple[float, bool]:
     """陀螺转：返回 (sx 系数, 是否镜像)。
 
     θ(t) = 2π·t/period（t 单调累加，连续循环，不按周期重置）
@@ -449,6 +511,8 @@ def _spin_transform(cfg: dict, t: float) -> tuple[float, bool]:
     if not sp.get("enabled"):
         return 1.0, False
     period = max(0.01, float(sp.get("period", 3.0)))   # 仅防除零，不设实际上下限
+    if rate and rate != 1.0:
+        period = max(0.01, period / max(0.05, float(rate)))
     ap = cfg["character"].get("audio_pulse") or {}
     if ap.get("enabled") and ap.get("target") == "spin_rate" and ap.get("_env"):
         theta = _spin_phase_audio(cfg, t, period)   # 音量驱动转速（预积分相位，连续）
@@ -718,8 +782,17 @@ def plan_frame(
         bridge = float(sb_cfg0.get("bridge", 0.4)) if bounce_enabled else 0.0
         runs = _voiced_runs_cached(timeline, bridge)
     bdy, bsy, bsx = _speech_bounce(cfg, t, runs)
+    # 参数映射：工程里的力度/张力/气声/开口度… → 各个动画通道
+    mods = _modulations(cfg, timeline, t)
+    # 弹跳通道要连"挤压"一起缩放：真正看得见的 Q 弹来自 squash 的形变，
+    # 只缩放抬升量 dy 时（脚底固定又把它换算成 <1% 的拉伸）几乎看不出变化。
+    # 这里把 抬升 / 纵向挤压 / 横向挤压 三个分量同时乘，才是"弹跳幅度"。
+    bf = max(0.0, mods.get("bounce", 1.0))
+    bdy *= bf
+    bsy = 1.0 + (bsy - 1.0) * bf
+    bsx = 1.0 + (bsx - 1.0) * bf
     # 陀螺转：绕 Y 轴旋转（sx 压缩 + 过半圈镜像）
-    spin_sx, spin_flip = _spin_transform(cfg, t)
+    spin_sx, spin_flip = _spin_transform(cfg, t, mods.get("spin", 1.0))
     # 双关键帧：A/B 姿态补间（dx/dy/sx/sy 四通道）
     kf_dx, kf_dy, kf_sx, kf_sy = _keyframe_transform(cfg, t)
     # 音频响应缩放：RMS 包络 → 整体缩放
@@ -772,7 +845,9 @@ def plan_frame(
     kf_sy = _hold(kf_sy, "stack_keyframe", 1.0)
     pulse = _hold(pulse, "stack_pulse", 1.0)
 
-    s = s_base * breath
+    # 参数映射：呼吸幅度、整体缩放（放在 s 上，脚底锚点也会跟着走）
+    breath = 1.0 + (breath - 1.0) * mods.get("breath", 1.0)
+    s = s_base * breath * mods.get("body", 1.0)
 
     # 双脚固定：弹跳（ground）或呼吸（breath.ground）任一开，缩放就以脚底为锚点
     sb_cfg = char_cfg.get("speech_bounce") or {}
@@ -885,6 +960,15 @@ def plan_frame(
                 msy *= _pv
             except (TypeError, ValueError):
                 pass
+        # 参数映射：嘴大小 / 嘴高（量化到 0.02，避免每帧产生新的缩放缓存）
+        _mf = mods.get("mouth", 1.0)
+        if _mf != 1.0:
+            _mf = max(0.25, min(3.0, round(_mf / 0.02) * 0.02))
+            msx *= _mf
+            msy *= _mf
+        _mh = mods.get("mouth_h", 1.0)
+        if _mh != 1.0:
+            msy *= max(0.2, min(3.0, round(_mh / 0.02) * 0.02))
         _drag = mouth_cfg.get("_drag")
         if _drag:      # 拖动调位置期间：直接跟鼠标，不做动作变换
             mx, my = float(_drag[0]), float(_drag[1])
