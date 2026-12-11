@@ -339,6 +339,7 @@ body.dragging .card { box-shadow: 0 0 0 3px rgba(248,180,217,.5), var(--shadow-c
 .screen img {
   display: block; width: auto; height: auto;
   max-width: 100%; max-height: 100%;
+  -webkit-user-drag: none; user-select: none;
   border-radius: 10px;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 10px 30px rgba(0, 0, 0, .45);
 }
@@ -577,3 +578,11 @@ body.dragging .card { box-shadow: 0 0 0 3px rgba(248,180,217,.5), var(--shadow-c
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   max-width: 132px;
 }
+
+/* 嘴巴被拖到画面外：框停在边缘并标红，拖回画面内即可 */
+.mbox.off .mframe {
+  border-color: #ff8b7a;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.25), 0 0 0 3px rgba(224,75,63,.28);
+}
+.mbox.off .mgrip { border-color: #ff8b7a; color: #c0392b; }
+.mbox.off .mang { background: #c0392b; }

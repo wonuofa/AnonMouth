@@ -145,9 +145,34 @@ def scan(folder: str):
             "missing": missing, "folder": folder}
 
 
+import re as _re
+
+_MOUTH_STEM = _re.compile(r"^(a|i|u|e|o|closed|闭嘴|闭口)[0-9]*$", _re.IGNORECASE)
+
+
+def _is_mouth_part(path) -> bool:
+    """a1.png / E2.png / 闭嘴.png 这类是嘴零件，不该占立绘槽位。"""
+    return bool(_MOUTH_STEM.match(Path(str(path)).stem))
+
+
+def _is_preview_frame(path) -> bool:
+    """浏览器把预览图拖出来会产生 frame.jpg（上传后变成 <时间戳>_frame.jpg）。"""
+    p = Path(str(path))
+    return bool(_re.match(r"^(\d{13}_)?frame$", p.stem, _re.IGNORECASE)) \
+        and p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".bmp")
+
+
 def apply_group(path: str):
     """选了一张立绘 → 自动补齐整组（中文命名 / 标准命名都认）。"""
     from gui import group_from_file
+    if _is_preview_frame(path):
+        return {"ok": False, "error": "这是预览画面，不是素材文件"}
+    if _is_mouth_part(path):
+        # 单独拖进来一张嘴：只登记它所在的文件夹，绝不碰立绘
+        STATE["spec"]["mouth"] = str(Path(path).parent)
+        _invalidate()
+        return {"ok": True, "spec": STATE["spec"], "grouped": False,
+                "mouth_only": True}
     g = group_from_file(path)
     if not g:
         STATE["spec"]["character"] = path
@@ -283,7 +308,16 @@ def build(force: bool = False):
                              "整图切换需要 character_a.png 这类完整立绘"}
         _heal_mouth(spec)
         spec["advanced"] = STATE["advanced"]
-        anchor = STATE["anchor"] or STATE["keyframe"].get("anchor")
+        anchor = (STATE["anchor"] or STATE["keyframe"].get("anchor")
+                  or _sidecar_anchor(spec))
+        anchor, fixed = _clamp_anchor(anchor, spec)
+        if fixed:
+            BASE["anchor_fixed"] = True
+        if anchor and not STATE["anchor"]:
+            # sidecar / 关键帧里找回来的坐标也记下来，后面拖拽才有基准
+            STATE["anchor"] = [float(anchor[0]), float(anchor[1])]
+        if not fixed:
+            BASE["anchor_fixed"] = False
         try:
             cfg, syl, timeline, duration = prepare_timeline(
                 spec, anchor, STATE["language"])
@@ -400,6 +434,7 @@ def meta():
         "warnings": _shape_warnings(cfg),
         "image": _image_size(),
         "anchor": list(STATE["anchor"]) if STATE["anchor"] else None,
+        "anchor_fixed": bool(BASE.get("anchor_fixed")),
         "mouth": {"scale": cfg["mouth"].get("scale", 0.9),
                   "rotation": cfg["mouth"].get("rotation", 0.0)},
         "mode": STATE["spec"].get("mode", "overlay"),
@@ -419,6 +454,68 @@ def _shape_warnings(cfg):
         out.append(f"口型素材只有 {len(shapes)} 个（{'、'.join(list(shapes)[:4])}），"
                    "没有 a/i/u/e/o，嘴不会动")
     return out
+
+
+def _image_dims(path) -> tuple[int, int]:
+    from PIL import Image
+    try:
+        with Image.open(path) as im:
+            return im.size
+    except Exception:
+        return (0, 0)
+
+
+def _sidecar_anchor(spec: dict):
+    """读旧版 Tk 留在立绘旁边的 .<名字>.lipsync.json（嘴巴标定）。
+
+    换前端时最容易丢的就是这个坐标：丢了以后嘴巴落在默认中心，
+    而新版又不会自己找回来，看起来就是"标定白做了"。
+    """
+    ch = spec.get("character")
+    if not ch:
+        return None
+    side = Path(str(ch)).with_name("." + Path(str(ch)).stem + ".lipsync.json")
+    if not side.exists():
+        return None
+    try:
+        data = json.loads(side.read_text(encoding="utf-8"))
+        ax, ay = float(data["anchor_x"]), float(data["anchor_y"])
+    except Exception:
+        return None
+    iw, ih = _image_dims(ch)
+    if not iw or not ih:
+        return None
+    size = data.get("image_size")
+    if isinstance(size, list) and len(size) == 2 and int(size[0]) == iw:
+        pass          # 尺寸对得上：直接用
+    elif not (-0.2 * iw <= ax <= 1.2 * iw and -0.2 * ih <= ay <= 1.2 * ih):
+        return None   # 明显不是这张图的坐标
+    if -0.2 * iw <= ax <= 1.2 * iw and -0.2 * ih <= ay <= 1.2 * ih:
+        return (ax, ay)
+    return None
+
+
+def _clamp_anchor(anchor, spec: dict):
+    """锚点必须留在画面附近，否则嘴巴框会跑到画面外（用户看不见、也点不到）。
+
+    返回 (锚点, 是否被修正过)。
+    """
+    if not anchor:
+        return None, False
+    ch = spec.get("character")
+    iw, ih = _image_dims(ch) if ch else (0, 0)
+    if not iw or not ih:
+        return tuple(anchor), False
+    try:
+        ax, ay = float(anchor[0]), float(anchor[1])
+    except (TypeError, IndexError):
+        return None, True
+    # 允许压到边缘外 12%，但不可能允许拖到图外一倍远
+    cx = min(max(ax, -0.12 * iw), 1.12 * iw)
+    cy = min(max(ay, -0.12 * ih), 1.12 * ih)
+    if abs(cx - ax) > 1e-6 or abs(cy - ay) > 1e-6:
+        return (cx, cy), True
+    return (ax, ay), False
 
 
 def _folder_has_vowels(folder) -> bool:
@@ -965,9 +1062,20 @@ def mouthbox(t: float, w: int = 900):
             break
         if body is None and (key.startswith("swap") or key in ("char", "character")):
             body = [px, py, sw, sh]
-    rect, kind = (mouth, "mouth") if mouth else (body, "body")
-    return {"ok": True, "rect": rect, "kind": kind,
-            "canvas": [cfg["canvas"]["width"], cfg["canvas"]["height"]]}
+    cw, ch = cfg["canvas"]["width"], cfg["canvas"]["height"]
+    if mouth:
+        rect, kind = mouth, "mouth"
+    else:
+        # 当前口型没有独立嘴图（如 closed 且没有 closed.png）：用锚点兜个方框，
+        # 否则前端拿不到坐标就不画框，用户以为"选中嘴巴没反应"。
+        ax = float(cfg["mouth"].get("anchor_x", cw / 2))
+        ay = float(cfg["mouth"].get("anchor_y", ch / 2))
+        side = max(10.0, ch * 0.06)
+        rect, kind = [ax, ay, side, side], "anchor"
+    cx, cy = float(rect[0]), float(rect[1])
+    inside = (-0.02 * cw <= cx <= 1.02 * cw) and (-0.02 * ch <= cy <= 1.02 * ch)
+    return {"ok": True, "rect": rect, "kind": kind, "inside": inside,
+            "canvas": [cw, ch]}
 
 
 def nudge_anchor(dx: float, dy: float):
@@ -995,9 +1103,14 @@ def nudge_anchor(dx: float, dy: float):
     else:
         cur = (float(mouth["anchor_x"]) / max(p_scale, 1e-6),
                float(mouth["anchor_y"]) / max(p_scale, 1e-6))
-    STATE["anchor"] = [float(cur[0]) + canvas_dx / max(p_scale, 1e-6),
-                       float(cur[1]) + canvas_dy / max(p_scale, 1e-6)]
-    return {"ok": True, "anchor": STATE["anchor"]}
+    drifted = (float(cur[0]) + canvas_dx / max(p_scale, 1e-6),
+               float(cur[1]) + canvas_dy / max(p_scale, 1e-6))
+    clamped, fixed = _clamp_anchor(drifted, STATE["spec"])
+    STATE["anchor"] = [clamped[0], clamped[1]] if clamped else None
+    if clamped:
+        mouth["anchor_x"] = float(clamped[0]) * p_scale
+        mouth["anchor_y"] = float(clamped[1]) * p_scale
+    return {"ok": True, "anchor": STATE["anchor"], "clamped": bool(fixed)}
 
 
 def nudge_mouth(scale_mul: float = 1.0, rot_delta: float = 0.0,

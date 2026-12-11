@@ -14,6 +14,7 @@ const S = {
   schema: [], spec: {}, adv: {}, meta: null,
   shapes: [], mode: 'overlay', hold: false, undo: [], redo: [],
   mouthSel: false, collapsed: false, formats: [],
+  innerDrag: false,          // 页面内部拖动（拖预览图/拖嘴巴框）时为 true
   mouthBox: { rect: null, canvas: null, k: 1 },
   t: 0, duration: 0, fps: 30, playing: false, loop: false,
   frameBusy: false, frameW: 900, lastFrameT: -1,
@@ -453,8 +454,11 @@ function requestFrame(force = false) {
     const ph = screen.querySelector('.placeholder');
     if (ph) ph.remove();
     node = el('img');
+    node.draggable = false;          // 拖预览图会被浏览器当成"拖文件"，松手就导入素材
+    node.setAttribute('draggable', 'false');
     screen.appendChild(node);
   }
+  node.draggable = false;
   node.style.width = w + 'px';
   node.style.height = h + 'px';
   node.onload = () => {
@@ -1027,10 +1031,27 @@ function placeMouthBox(r) {
   const box = $('#mbox');
   const bwPx = bw * k, bhPx = bh * k;
   const boxW = Math.max(30, bwPx), boxH = Math.max(26, bhPx);
-  box.style.left = (ox + (cx - bw / 2) * k - (boxW - bwPx) / 2) + 'px';
-  box.style.top = (oy + (cy - bh / 2) * k - (boxH - bhPx) / 2) + 'px';
+  let left = ox + (cx - bw / 2) * k - (boxW - bwPx) / 2;
+  let top = oy + (cy - bh / 2) * k - (boxH - bhPx) / 2;
+  // 嘴巴被拖到画面外时，框沿最近的方向停在边缘：
+  // 否则 .screen 的 overflow:hidden 会把它整个裁掉，看起来像"没出框"。
+  const pad = 4;
+  const maxL = Math.max(pad, sr.width - boxW - pad);
+  const maxT = Math.max(pad, sr.height - boxH - pad);
+  const clampedL = Math.min(Math.max(left, pad), maxL);
+  const clampedT = Math.min(Math.max(top, pad), maxT);
+  const off = (r.inside === false) ||
+              Math.abs(clampedL - left) > 0.5 || Math.abs(clampedT - top) > 0.5;
+  box.style.left = clampedL + 'px';
+  box.style.top = clampedT + 'px';
   box.style.width = boxW + 'px';
   box.style.height = boxH + 'px';
+  box.classList.toggle('off', !!off);
+  if (!!off !== !!S.mouthOff) {
+    if (off) setStatus('嘴巴在画面外：拖动这个红框把它拉回脸上', 'warn');
+    else setStatus('素材就绪');
+  }
+  S.mouthOff = !!off;
 
   const th = rot * Math.PI / 180;
   const c = Math.abs(Math.cos(th)), sn = Math.abs(Math.sin(th));
@@ -1051,7 +1072,7 @@ function placeMouthBox(r) {
     fr.style.transform = `rotate(${rot}deg)`;
   }
   const ang = $('#mang');
-  if (ang) ang.textContent = Math.round(rot) + '°';
+  if (ang) ang.textContent = off ? '画面外' : Math.round(rot) + '°';
   box.classList.remove('hidden');
 
 }
@@ -1603,23 +1624,34 @@ async function handleDrop(files) {
     if (!up.ok) { log('导入失败：' + (up.error || '')); setStatus('导入失败', 'bad'); continue; }
     setStatus('素材就绪');
     if (kind === 'image') {
-      // 先按命名找同组（睁眼/闭眼 + 张嘴a/i/u/e/o）：找到就用整组，
-      // 找不到再判断是不是一颗“嘴零件”（a.png / 闭嘴.png 这种）
+      const stem = f.name.replace(/\.[^.]+$/, '');
+      // ① 预览帧（浏览器拖预览图产生的 frame.jpg）：直接拒绝，别动任何槽位
+      if (/^frame$/i.test(stem)) {
+        log('忽略：这是预览画面，不是素材文件');
+        continue;
+      }
+      // ② 嘴零件（a1 / E2 / 闭嘴）：只登记口型文件夹，绝不占立绘
+      if (/^(a|i|u|e|o|closed|闭嘴|闭口)[0-9]*$/i.test(stem)) {
+        await setAsset('mouth', up.path);
+        log('已作为口型零件导入（使用所在文件夹的全部口型）');
+        continue;
+      }
+      // ③ 其余按命名找整组（睁眼/闭眼 + 张嘴a/i/u/e/o）
       const g = await api('apply_group', { path: up.path });
+      if (g.ok === false) { log(g.error || '导入失败'); continue; }
+      if (g.mouth_only) {
+        await setAsset('mouth', up.path);
+        log('已作为口型零件导入');
+        continue;
+      }
       if (g.grouped) {
         S.spec = g.spec;
         renderAssets();
         scheduleApply(true);
         log('已按命名自动补齐整组：' + f.name);
       } else {
-        const stem = f.name.replace(/\.[^.]+$/, '');
-        if (/^(a|i|u|e|o|closed|闭嘴|闭口)[0-9]*$/i.test(stem)) {
-          await setAsset('mouth', up.path);
-          log('已作为口型零件导入');
-        } else {
-          await setAsset('character', up.path);
-          log('已作为立绘导入，并自动配对同目录素材');
-        }
+        await setAsset('character', up.path);
+        log('已作为立绘导入，并自动配对同目录素材');
       }
     } else if (kind === 'midi') {
       await setAsset('midi', up.path);
@@ -1632,6 +1664,17 @@ async function handleDrop(files) {
 }
 
 function bindDrop() {
+  // 拖预览图 / 拖嘴巴框时，浏览器会起一次原生拖拽；松手就变成 drop 事件，
+  // dataTransfer.files 里是那张预览帧（frame.jpg），会被当成素材导入。
+  document.addEventListener('dragstart', (e) => {
+    const t = e.target;
+    const inside = t && t.closest && (t.closest('#screen') || t.closest('#mbox'));
+    S.innerDrag = !!inside;
+    if (inside) e.preventDefault();
+  });
+  document.addEventListener('dragend', () => {
+    setTimeout(() => { S.innerDrag = false; }, 0);
+  });
   document.addEventListener('dragover', (e) => {
     e.preventDefault();
     document.body.classList.add('dragging');
@@ -1642,7 +1685,15 @@ function bindDrop() {
   document.addEventListener('drop', (e) => {
     e.preventDefault();
     document.body.classList.remove('dragging');
-    const items = e.dataTransfer ? e.dataTransfer.files : null;
+    const dt = e.dataTransfer;
+    // 只认"从窗口外拖进来的文件"：内部拖拽、页面内 HTML/URL 一律忽略
+    const types = dt ? Array.from(dt.types || []) : [];
+    const fromPage = S.innerDrag || types.includes('text/html') ||
+                     types.includes('text/uri-list') || types.includes('text/plain');
+    if (fromPage && !types.includes('Files')) return;
+    if (S.innerDrag) { S.innerDrag = false; log('忽略：这是预览画面，不是要导入的文件'); return; }
+    const items = dt ? dt.files : null;
+    if (!items || !items.length) return;
     handleDrop(items);
   });
 }
