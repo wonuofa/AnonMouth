@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自动对口型 · 粘土版</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/clay.css">
+</head>
+<body>
+<div class="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <h1 id="title">自动对口型</h1>
+      <span class="ver">CLAY</span>
+    </div>
+    <div class="top-actions">
+      <span class="status-pill warn" id="status">素材未就绪</span>
+      <button class="clay-btn" id="pick-folder">① 选择项目文件夹</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- 左栏 -->
+    <section class="col col-left">
+
+      <div class="card">
+        <h2><span class="dot"></span>素材</h2>
+        <div id="assets"></div>
+        <div class="field span2" style="margin-top:10px">
+          <label>效果预设 <span class="unit">（一键套用）</span></label>
+          <div style="display:flex;gap:8px">
+            <select class="clay-input" id="preset"></select>
+            <button class="clay-btn ghost small" id="preset-save">存为预设</button>
+          </div>
+        </div>
+        <div class="hint" style="margin-top:10px">
+          拖入整个项目文件夹最省事：立绘 / mouth 文件夹 / 乐谱 / 音频会在同一目录里自动配对。
+        </div>
+      </div>
+
+      <div class="card">
+        <h2><span class="dot" style="background:var(--lavender)"></span>参数
+          <span class="hint" style="margin-left:auto;font-weight:600">改完自动生效</span>
+        </h2>
+        <div id="groups"></div>
+      </div>
+
+    </section>
+
+    <!-- 右栏 -->
+    <section class="col col-right">
+
+      <div class="card preview-card">
+        <h2><span class="dot" style="background:var(--mint)"></span>预览
+          <span class="hint" id="track-line" style="margin-left:auto;font-weight:600"></span>
+        </h2>
+        <div class="screen" id="screen">
+          <div class="placeholder">选好立绘、口型和乐谱后，这里自动加载预览</div>
+        </div>
+        <div class="info-row" id="info-row"></div>
+        <div class="modbar" id="modbar"></div>
+      </div>
+
+      <div class="card timeline-card">
+        <canvas class="strip" id="strip" height="132"></canvas>
+        <div class="transport">
+          <button class="clay-btn icon small" data-step="-30" title="后退 1 秒">⏮</button>
+          <button class="clay-btn icon small" data-step="-1" title="后退 1 帧">◀</button>
+          <button class="clay-btn small" id="play">▶ 播放</button>
+          <button class="clay-btn icon small" data-step="1" title="前进 1 帧">▶</button>
+          <button class="clay-btn icon small" data-step="30" title="前进 1 秒">⏭</button>
+          <button class="clay-btn ghost small" id="loop">循环：关</button>
+          <span class="time"><b id="tc">00:00.000</b> <small id="tc-total">/ 00:00.000</small></span>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <footer class="dock">
+    <div class="dock-row">
+      <span style="font-size:12px;font-weight:800;color:var(--text-soft)">输出</span>
+      <div class="out-path" id="out-path">—</div>
+      <select class="clay-input" id="format" style="width:280px;flex:0 0 auto"></select>
+      <button class="clay-btn ghost small" id="save-as">另存为…</button>
+    </div>
+    <div class="progress"><i id="bar"></i></div>
+    <div class="dock-row">
+      <button class="clay-btn" id="start">③ 开始生成</button>
+      <button class="clay-btn lavender small" id="quick">快速预览</button>
+      <button class="clay-btn ghost small" id="cancel" disabled>取消</button>
+      <button class="clay-btn mint small" id="open-out" style="margin-left:auto">打开输出文件夹</button>
+    </div>
+    <div class="dock-row" style="gap:8px">
+      <button class="clay-btn ghost small" id="log-toggle">日志 ▾</button>
+      <span class="hint" id="log-last" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+    </div>
+    <div class="log hide" id="log"></div>
+  </footer>
+
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>
