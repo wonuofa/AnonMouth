@@ -32,7 +32,7 @@
         <h2><span class="dot"></span>素材
           <span class="asset-sum" id="asset-sum"></span>
           <button class="clay-btn ghost small" id="asset-toggle" style="margin-left:auto">展开 ▾</button>
-          <button class="clay-btn small" id="pick-folder2">① 选择整个项目文件夹（推荐）</button>
+          <button class="clay-btn small" id="pick-folder2" title="① 选择整个项目文件夹（推荐）">① 项目文件夹</button>
         </h2>
         <div id="asset-body" class="collapsed">
         <div class="hint" style="margin-bottom:10px">
@@ -102,6 +102,7 @@
           <span class="hint" id="track-line" style="margin-left:auto;font-weight:600"></span>
         </h2>
         <div class="preview-body">
+          <div class="preview-stage" id="stage">
           <div class="screen" id="screen">
             <div class="placeholder">选好立绘、口型和乐谱后，这里自动加载预览</div>
             <div class="cbox hidden" id="cbox">
@@ -119,6 +120,7 @@
               <span class="mang" id="mang">0°</span>
             </div>
           </div>
+          </div>
           <div class="preview-side">
             <div class="info-row" id="info-row"></div>
             <div class="modbar" id="modbar"></div>
@@ -128,6 +130,13 @@
               <button class="clay-btn ghost small" id="c-shrink" title="缩小立绘">−</button>
               <button class="clay-btn ghost small" id="c-grow" title="放大立绘">+</button>
               <button class="clay-btn ghost small" id="c-reset" title="立绘回到画布中央">居中</button>
+            </div>
+            <div class="side-tool">
+              <button class="clay-switch" id="bgsel" aria-checked="false"></button>
+              <span class="hint">调整背景</span>
+              <button class="clay-btn ghost small" id="bg-shrink" title="背景缩小">−</button>
+              <button class="clay-btn ghost small" id="bg-grow" title="背景放大">+</button>
+              <button class="clay-btn ghost small" id="bg-reset" title="背景居中并铺满">居中</button>
             </div>
             <div class="side-tool">
               <button class="clay-switch" id="mouthsel" aria-checked="false"></button>

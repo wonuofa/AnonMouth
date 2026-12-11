@@ -1086,26 +1086,41 @@ def _paste_subpixel(frame: Image.Image, img: Image.Image, flip: bool,
     frame.alpha_composite(region, (max(0, x0), max(0, y0)))
 
 
-_BG_CACHE: dict = {"key": None, "img": None}
+_BG_CACHE: dict = {"key": None, "img": None}       # 合成好的底图（含偏移）
+_BG_SRC: dict = {"key": None, "img": None}         # 缩放后的原图（不含偏移）
 
 
-def _background_layer(cfg: dict, size: tuple[int, int]):
-    """自定义背景图 → 铺满画布的 RGBA 底图（等比放大后居中裁切，cover 效果）。
+def _edge_extend(img: Image.Image, left: int, right: int,
+                 top: int, bottom: int) -> Image.Image:
+    """把图片四条边按边缘像素向外延伸（拖背景时露出的部分用它补，不露黑洞）。"""
+    w, h = img.size
+    if not (left or right or top or bottom):
+        return img
+    out = Image.new("RGBA", (w + left + right, h + top + bottom), (0, 0, 0, 0))
+    out.paste(img, (left, top))
+    if left:
+        out.paste(img.crop((0, 0, 1, h)).resize((left, h), Image.NEAREST), (0, top))
+    if right:
+        out.paste(img.crop((w - 1, 0, w, h)).resize((right, h), Image.NEAREST),
+                  (left + w, top))
+    if top:
+        out.paste(out.crop((0, top, w + left + right, top + 1))
+                  .resize((w + left + right, top), Image.NEAREST), (0, 0))
+    if bottom:
+        out.paste(out.crop((0, top + h - 1, w + left + right, top + h))
+                  .resize((w + left + right, bottom), Image.NEAREST), (0, top + h))
+    return out
 
-    每帧都重读图片太慢，这里按 (路径, 画布尺寸) 缓存一张。
+
+def _bg_scaled(path: str, w: int, h: int, fit: str, scale: float):
+    """读取背景图并按「铺满/拉伸 + 缩放」缩放到目标尺寸（不含偏移）。
+
+    拖动背景时只有偏移会变，这张缩放结果可以一直复用 ——
+    否则每拖一步都要重采样 4000px 的原图，一次 150ms，拖不动。
     """
-    cc = cfg.get("canvas") or {}
-    path = cc.get("background_path")
-    if not path:
-        return None
-    fit = str(cc.get("bg_fit") or "铺满")
-    scale = max(0.2, min(6.0, float(cc.get("bg_scale", 1.0) or 1.0)))
-    dx = float(cc.get("bg_dx", 0) or 0)
-    dy = float(cc.get("bg_dy", 0) or 0)
-    w, h = int(size[0]), int(size[1])
-    key = (str(path), w, h, fit, round(scale, 3), round(dx, 1), round(dy, 1))
-    if _BG_CACHE["key"] == key and _BG_CACHE["img"] is not None:
-        return _BG_CACHE["img"]
+    key = (str(path), w, h, fit, round(scale, 3))
+    if _BG_SRC["key"] == key and _BG_SRC["img"] is not None:
+        return _BG_SRC["img"]
     try:
         with Image.open(path) as im:
             src = im.convert("RGBA")
@@ -1119,20 +1134,39 @@ def _background_layer(cfg: dict, size: tuple[int, int]):
     else:                              # 铺满：等比放大到盖住画布
         k = max(w / sw, h / sh) * scale
         nw, nh = max(1, round(sw * k)), max(1, round(sh * k))
-    # 偏移只在「图比画布大」的那个方向上有效，否则会露出空白
-    max_dx = max(0.0, (nw - w) / 2.0)
-    max_dy = max(0.0, (nh - h) / 2.0)
-    dx = max(-max_dx, min(max_dx, dx))
-    dy = max(-max_dy, min(max_dy, dy))
     big = src if (nw, nh) == src.size else src.resize((nw, nh), Image.LANCZOS)
-    bg = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    # 居中后叠加用户偏移；超出画布的部分由画布边界裁掉
+    _BG_SRC.update(key=key, img=big)
+    return big
+
+
+def _background_layer(cfg: dict, size: tuple[int, int]):
+    """自定义背景图 → 铺满画布的 RGBA 底图（cover + 可自由平移）。"""
+    cc = cfg.get("canvas") or {}
+    path = cc.get("background_path")
+    if not path:
+        return None
+    fit = str(cc.get("bg_fit") or "铺满")
+    scale = max(0.2, min(6.0, float(cc.get("bg_scale", 1.0) or 1.0)))
+    dx = float(cc.get("bg_dx", 0) or 0)
+    dy = float(cc.get("bg_dy", 0) or 0)
+    w, h = int(size[0]), int(size[1])
+    key = (str(path), w, h, fit, round(scale, 3),
+           round(dx * 2) / 2, round(dy * 2) / 2)
+    if _BG_CACHE["key"] == key and _BG_CACHE["img"] is not None:
+        return _BG_CACHE["img"]
+
+    big = _bg_scaled(path, w, h, fit, scale)
+    if big is None:
+        return None
+    nw, nh = big.size
+    # 自由平移：偏移不再夹紧，往哪拖都行；露出来的边用边缘像素延伸补上
     left = round((w - nw) / 2 + dx)
     top = round((h - nh) / 2 + dy)
-    if 0 <= left and 0 <= top and left + nw <= w and top + nh <= h:
-        bg.alpha_composite(big, (left, top))
-    else:
-        bg.paste(big, (left, top), big)   # 偏移出界：paste 自带裁切
+    pl, pr = max(0, left), max(0, w - (left + nw))
+    pt, pb = max(0, top), max(0, h - (top + nh))
+    ext = _edge_extend(big, pl, pr, pt, pb)
+    bg = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    bg.paste(ext, (left - pl, top - pt), ext)
     _BG_CACHE.update(key=key, img=bg)
     return bg
 

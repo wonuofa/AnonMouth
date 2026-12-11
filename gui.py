@@ -1585,6 +1585,9 @@ def _scale_cfg_inplace(cfg: dict, p: float) -> None:
     e["anchor_x"] *= p
     e["anchor_y"] *= p
     e["scale"] *= p
+    if cv.get("bg_dx") is not None:
+        cv["bg_dx"] = float(cv.get("bg_dx", 0) or 0) * p
+        cv["bg_dy"] = float(cv.get("bg_dy", 0) or 0) * p
     sb = ch.get("speech_bounce")
     if sb:
         sb["amplitude_y"] = sb.get("amplitude_y", 8) * p

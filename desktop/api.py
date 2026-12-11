@@ -1076,6 +1076,50 @@ def nudge_char(dx: float, dy: float):
     return {"ok": True, "dx": float(adv["char_dx"]), "dy": float(adv["char_dy"])}
 
 
+def nudge_bg(dx: float, dy: float):
+    """拖动背景：dx/dy 是预览画布像素，存成完整画布像素（成片一致）。"""
+    cfg = PREVIEW.get("cfg")
+    if not cfg:
+        cfg, _a = preview_cfg(PREVIEW.get("width") or 900)
+    if not cfg:
+        return {"ok": False, "error": "预览还没准备好"}
+    cv = cfg["canvas"]
+    cv["bg_dx"] = float(cv.get("bg_dx", 0) or 0) + float(dx)
+    cv["bg_dy"] = float(cv.get("bg_dy", 0) or 0) + float(dy)
+    p_ratio = _preview_ratio(cfg)
+    adv = STATE["advanced"]
+    adv["bg_dx"] = f"{float(adv.get('bg_dx') or 0) + float(dx) / p_ratio:.1f}"
+    adv["bg_dy"] = f"{float(adv.get('bg_dy') or 0) + float(dy) / p_ratio:.1f}"
+    return {"ok": True, "dx": float(adv["bg_dx"]), "dy": float(adv["bg_dy"])}
+
+
+def scale_bg(mul: float = 1.0):
+    """滚轮缩放背景：改 bg_scale(%)，20~600。"""
+    cfg = PREVIEW.get("cfg")
+    if not cfg:
+        cfg, _a = preview_cfg(PREVIEW.get("width") or 900)
+    if not cfg:
+        return {"ok": False, "error": "预览还没准备好"}
+    adv = STATE["advanced"]
+    cur = float(adv.get("bg_scale") or 100)
+    pct = max(20.0, min(600.0, cur * max(0.5, min(2.0, float(mul or 1.0)))))
+    adv["bg_scale"] = f"{pct:.0f}"
+    cfg["canvas"]["bg_scale"] = pct / 100.0
+    return {"ok": True, "scale": pct}
+
+
+def reset_bg():
+    """背景回到居中 + 铺满 100%。"""
+    cfg = PREVIEW.get("cfg")
+    adv = STATE["advanced"]
+    adv.update({"bg_dx": "0", "bg_dy": "0", "bg_scale": "100",
+                "bg_fit": "铺满"})
+    if cfg:
+        cfg["canvas"].update({"bg_dx": 0.0, "bg_dy": 0.0,
+                              "bg_scale": 1.0, "bg_fit": "铺满"})
+    return {"ok": True}
+
+
 def scale_char(mul: float = 1.0):
     """四角拖拉立绘缩放：按倍数调整，存成 char_scale。"""
     cfg = PREVIEW.get("cfg")
@@ -1292,7 +1336,8 @@ def call(fn: str, args: dict | None = None):
              "open_project": open_project, "mouthbox": mouthbox,
              "nudge_anchor": nudge_anchor, "nudge_mouth": nudge_mouth,
              "charbox": charbox, "nudge_char": nudge_char,
-             "scale_char": scale_char,
+             "scale_char": scale_char, "nudge_bg": nudge_bg,
+             "scale_bg": scale_bg, "reset_bg": reset_bg,
              "tracks": _track_list, "set_track": set_track, "autopair": autopair,
              "suggest": suggest,
              "mod_links": mod_links, "set_mod_links": set_mod_links,

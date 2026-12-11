@@ -13,7 +13,7 @@ const el = (tag, cls, text) => {
 const S = {
   schema: [], spec: {}, adv: {}, meta: null,
   shapes: [], mode: 'overlay', hold: false, undo: [], redo: [],
-  mouthSel: false, charSel: false, collapsed: false, formats: [],
+  mouthSel: false, charSel: false, bgSel: false, collapsed: false, formats: [],
   innerDrag: false,          // 页面内部拖动（拖预览图/拖嘴巴框）时为 true
   mouthBox: { rect: null, canvas: null, k: 1 },
   t: 0, duration: 0, fps: 30, playing: false, loop: false,
@@ -511,12 +511,16 @@ function updateMod(t) {
 function requestFrame(force = false) {
   if (!S.meta) return;
   const screen = $('#screen');
-  const boxW = Math.max(320, screen.clientWidth || 900);
-  const boxH = Math.max(220, screen.clientHeight || 420);
+  // 尺寸按「舞台」格子的实际可用空间算；预览框再缩到画面本身大小，
+  // 这样右侧信息栏不会被一个大方块挤没（全屏时尤其明显）
+  const stage = $('#stage') || screen.parentElement || screen;
+  const boxW = Math.max(320, stage.clientWidth || 900);
+  const boxH = Math.max(220, stage.clientHeight || 420);
   const [cw, ch] = S.meta.canvas || [16, 9];
   const fit = Math.min(boxW / cw, boxH / ch);
-  const w = Math.max(200, Math.min(1400, Math.round(cw * fit)));
+  const w = Math.max(200, Math.min(1600, Math.round(cw * fit)));
   const h = Math.max(120, Math.round(ch * fit));
+  S.frameK = w / Math.max(1, cw);      // 画布像素 → 预览像素
   const t = Math.round(S.t * S.fps) / S.fps;
   if (!force && Math.abs(t - S.lastFrameT) < 1e-6) return;
   if (S.frameBusy) { S.framePending = true; return; }
@@ -537,6 +541,9 @@ function requestFrame(force = false) {
   node.draggable = false;
   node.style.width = w + 'px';
   node.style.height = h + 'px';
+  // 让黑框贴着画面：不再是一整块被拉伸的底板
+  screen.style.width = w + 'px';
+  screen.style.height = h + 'px';
   node.onload = () => {
     S.frameBusy = false;
     S.busySince = 0;
@@ -1344,23 +1351,66 @@ function bindExtra() {
   };
   bindMouth();
   bindChar();
+  bindBg();
   bindDrop();
   $('#mouthsel').onclick = () => {
     S.mouthSel = !S.mouthSel;
-    if (S.mouthSel && S.charSel) {      // 两个框互斥，避免叠在一起点不到
-      S.charSel = false;
-      $('#charsel').setAttribute('aria-checked', 'false');
-      hideCBox();
+    if (S.mouthSel) {                   // 三个模式互斥，避免框叠在一起点不到
+      if (S.charSel) {
+        S.charSel = false;
+        $('#charsel').setAttribute('aria-checked', 'false');
+        hideCBox();
+      }
+      if (S.bgSel) {
+        S.bgSel = false;
+        $('#bgsel').setAttribute('aria-checked', 'false');
+        setBgPanning(false);
+      }
     }
     $('#mouthsel').setAttribute('aria-checked', String(S.mouthSel));
     if (S.mouthSel) refreshMouthBox(); else { hideMBox(); api('save_settings'); }
   };
+  $('#bgsel').onclick = () => {
+    S.bgSel = !S.bgSel;
+    if (S.bgSel) {
+      if (S.charSel) {
+        S.charSel = false;
+        $('#charsel').setAttribute('aria-checked', 'false');
+        hideCBox();
+      }
+      if (S.mouthSel) {
+        S.mouthSel = false;
+        $('#mouthsel').setAttribute('aria-checked', 'false');
+        hideMBox();
+      }
+      log('在预览上拖动 = 移动背景，滚轮 = 缩放背景');
+    } else { api('save_settings'); }
+    $('#bgsel').setAttribute('aria-checked', String(S.bgSel));
+    setBgPanning(S.bgSel);
+  };
+  $('#bg-shrink').onclick = () => scaleBg(1 / 1.06);
+  $('#bg-grow').onclick = () => scaleBg(1.06);
+  $('#bg-reset').onclick = async () => {
+    await api('reset_bg');
+    S.adv.bg_dx = '0'; S.adv.bg_dy = '0'; S.adv.bg_scale = '100';
+    syncBgInputs();
+    api('save_settings');
+    requestFrame(true);
+    log('背景已居中并铺满');
+  };
   $('#charsel').onclick = () => {
     S.charSel = !S.charSel;
-    if (S.charSel && S.mouthSel) {
-      S.mouthSel = false;
-      $('#mouthsel').setAttribute('aria-checked', 'false');
-      hideMBox();
+    if (S.charSel) {
+      if (S.mouthSel) {
+        S.mouthSel = false;
+        $('#mouthsel').setAttribute('aria-checked', 'false');
+        hideMBox();
+      }
+      if (S.bgSel) {
+        S.bgSel = false;
+        $('#bgsel').setAttribute('aria-checked', 'false');
+        setBgPanning(false);
+      }
     }
     $('#charsel').setAttribute('aria-checked', String(S.charSel));
     if (S.charSel) {
@@ -1863,6 +1913,82 @@ function scaleChar(mul) {
     requestFrame(true);
     setTimeout(refreshCharBox, 150);
   });
+}
+
+function setBgPanning(on) {
+  const sc = $('#screen');
+  if (sc) sc.classList.toggle('panning', !!on);
+}
+
+function syncBgInputs() {
+  const dx = document.querySelector('[data-key="bg_dx"]');
+  const dy = document.querySelector('[data-key="bg_dy"]');
+  const sc = document.querySelector('[data-key="bg_scale"]');
+  if (dx) dx.value = S.adv.bg_dx ?? '0';
+  if (dy) dy.value = S.adv.bg_dy ?? '0';
+  if (sc) sc.value = S.adv.bg_scale ?? '100';
+}
+
+function nudgeBg(dx, dy) {
+  if (!dx && !dy) return;
+  api('nudge_bg', { dx, dy }).then((r) => {
+    if (!r.ok) return;
+    S.adv.bg_dx = Number(r.dx).toFixed(1);
+    S.adv.bg_dy = Number(r.dy).toFixed(1);
+    syncBgInputs();
+  });
+}
+
+function scaleBg(mul) {
+  if (!mul || Math.abs(mul - 1) < 1e-4) return;
+  api('scale_bg', { mul }).then((r) => {
+    if (!r.ok) return;
+    S.adv.bg_scale = String(Math.round(r.scale));
+    syncBgInputs();
+    requestFrame(true);
+    api('save_settings');
+  });
+}
+
+/* 背景拖动：在预览画面上直接按住拖（只改背景，不动立绘） */
+function bindBg() {
+  const screen = $('#screen');
+  if (!screen) return;
+  let drag = null, last = null;
+
+  screen.addEventListener('pointerdown', (e) => {
+    if (!S.bgSel) return;
+    if (e.target.closest && (e.target.closest('#mbox') || e.target.closest('#cbox'))) return;
+    e.preventDefault();
+    drag = true;
+    last = { x: e.clientX, y: e.clientY };
+    screen.setPointerCapture(e.pointerId);
+  });
+
+  screen.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const mx = e.clientX - last.x;
+    const my = e.clientY - last.y;
+    last.x = e.clientX; last.y = e.clientY;
+    const k = S.frameK || 1;
+    nudgeBg(mx / k, my / k);
+    requestFrame(true);
+  });
+
+  const end = () => {
+    if (!drag) return;
+    drag = null; last = null;
+    api('save_settings');
+    requestFrame(true);
+  };
+  screen.addEventListener('pointerup', end);
+  screen.addEventListener('pointercancel', end);
+
+  screen.addEventListener('wheel', (e) => {
+    if (!S.bgSel) return;
+    e.preventDefault();
+    scaleBg(e.deltaY < 0 ? 1.06 : 1 / 1.06);
+  }, { passive: false });
 }
 
 function bindChar() {
