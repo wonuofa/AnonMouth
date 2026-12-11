@@ -112,6 +112,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_file(target, cache=False)
             elif path == "/api/frame":
                 self._frame(parse_qs(url.query))
+            elif path == "/api/audio":
+                self._audio()
             elif path == "/api/ping":
                 api.PING["last"] = time.time()
                 self._json({"ok": True})
@@ -142,6 +144,46 @@ class Handler(BaseHTTPRequestHandler):
             pass
         except Exception as exc:
             self._json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
+
+    def _audio(self):
+        """给前端 <audio> 用：支持 Range，播放器才能拖动进度。"""
+        import os as _os
+        src = (api.STATE.get("spec") or {}).get("audio")
+        if not src or not Path(src).exists():
+            self.send_error(404, "no audio")
+            return
+        size = _os.path.getsize(src)
+        ctype = mimetypes.guess_type(src)[0] or "audio/wav"
+        rng = self.headers.get("Range")
+        start, end = 0, size - 1
+        code = 200
+        if rng and rng.startswith("bytes="):
+            part = rng[6:].split("-")
+            try:
+                if part[0]:
+                    start = int(part[0])
+                if len(part) > 1 and part[1]:
+                    end = int(part[1])
+            except ValueError:
+                start, end = 0, size - 1
+            code = 206
+        length = max(0, end - start + 1)
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        if code == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        with open(src, "rb") as fh:
+            fh.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = fh.read(min(65536, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
 
     def _frame(self, qs):
         try:

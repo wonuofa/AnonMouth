@@ -230,7 +230,10 @@ async function prepare() {
   S.overrides = m.overrides || [];
   S.shapes = m.shapes || [];
   S.mode = m.mode || 'overlay';
+  S.demo = !!m.demo;
+  S.tracks = m.tracks || [];
   renderShapes();
+  applyMetaExtras(m);
   $('#track-line').textContent = m.track || (m.layers || []).join(' · ');
   $('#tc-total').textContent = '/ ' + tc(m.duration);
   if (S.t > m.duration) S.t = 0;
@@ -336,8 +339,12 @@ function requestFrame(force = false) {
 
 function nextFrame() {
   if (!S.playing) return;
-  const step = 1 / S.fps;
-  S.t += step;
+  const au = $('#au');
+  if (S.hasAudio && au && !au.paused) {
+    S.t = au.currentTime;
+  } else {
+    S.t += 1 / S.fps;
+  }
   if (S.t >= S.duration) {
     if (S.loop) S.t = 0;
     else { S.t = S.duration; pause(); }
@@ -455,6 +462,10 @@ function play() {
   if (!S.meta) return;
   if (S.playing) return;
   if (S.t >= S.duration - 1e-3) S.t = 0;
+  const au = $('#au');
+  if (S.hasAudio && au) {
+    try { au.currentTime = S.t; au.play(); } catch (e) { }
+  }
   S.playing = true;
   $('#play').textContent = '⏸ 暂停';
   requestFrame(true);
@@ -462,12 +473,16 @@ function play() {
 
 function pause() {
   S.playing = false;
+  const au = $('#au');
+  if (au && !au.paused) { try { au.pause(); } catch (e) { } }
   $('#play').textContent = '▶ 播放';
   requestFrame(true);
 }
 
 function seek(t) {
   S.t = Math.max(0, Math.min(t, S.duration || 0));
+  const au = $('#au');
+  if (S.hasAudio && au) { try { au.currentTime = S.t; } catch (e) { } }
   S.lastFrameT = -1;
   requestFrame(true);
   updateInfo();
@@ -479,8 +494,14 @@ function seek(t) {
 
 let pollTimer = null;
 
-async function start(quick) {
-  const r = await api('start', { quick });
+async function start(quick, force = false) {
+  const r = await api('start', { quick, force });
+  if (r.ok === false && r.conflict) {
+    const yes = confirm('输出文件已存在：\n' + r.output + '\n\n要覆盖它吗？取消 = 自动改名');
+    if (yes) return start(quick, true);
+    await api('set_output', { path: '' });
+    return start(quick, true);
+  }
   if (!r.ok) { log('无法开始：' + r.error); return; }
   $('#out-path').textContent = r.output;
   $('#start').disabled = true;
@@ -577,6 +598,10 @@ function bind() {
   $('#quick').onclick = () => start(true);
   $('#cancel').onclick = () => api('cancel');
   $('#open-out').onclick = () => api('open_output');
+  $('#play-out').onclick = async () => {
+    const r = await api('play_output');
+    if (!r.ok) log(r.error || '还没有成片');
+  };
 
   $('#preset').onchange = async () => {
     const r = await api('apply_preset', { name: $('#preset').value });
@@ -630,6 +655,7 @@ function fillPresets(names) {
 async function boot() {
   const b = await api('boot');
   S.schema = b.schema || [];
+  S.bootModLinks = b.mod_links || [];
   S.spec = b.spec || {};
   S.adv = b.advanced || {};
   fillPresets(b.presets);
@@ -927,7 +953,30 @@ function bindExtra() {
   $('#redo').onclick = doRedo;
   $('#proj-save').onclick = saveProject;
   $('#proj-open').onclick = openProject;
+  $('#btn-tracks').onclick = openTracks;
+  $('#btn-shapes').onclick = openShapes;
+  $('#btn-modmap').onclick = openModMap;
+  $('#preset-import').onclick = async () => {
+    const r = await api('pick', { kind: 'preset' });
+    if (!r.ok || !r.path) return;
+    const im = await api('import_preset', { path: r.path });
+    if (!im.ok) { log(im.error); return; }
+    const p = await api('presets');
+    fillPresets(p.names);
+    log('预设已导入');
+  };
+  $('#preset-del').onclick = async () => {
+    const name = $('#preset').value;
+    if (!name) { log('先在下拉里选一个预设'); return; }
+    if (!confirm('删除预设「' + name + '」？')) return;
+    const r = await api('delete_preset', { name });
+    if (!r.ok) { log(r.error); return; }
+    const p = await api('presets');
+    fillPresets(p.names);
+    log('已删除：' + name);
+  };
   bindMouth();
+  bindDrop();
   window.addEventListener('keydown', (e) => {
     if (e.target && /input|select|textarea/i.test(e.target.tagName)) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -935,5 +984,343 @@ function bindExtra() {
       if (e.shiftKey) doRedo(); else doUndo();
     }
     if (e.key === ' ') { e.preventDefault(); if (S.playing) pause(); else play(); }
+  });
+}
+
+/* ================= 弹窗系统 ================= */
+
+function modal(title, sub, buildBody, onOk, okText = '确定') {
+  const mask = el('div', 'mask');
+  const box = el('div', 'modal');
+  const h = el('h3', null, title);
+  const s = el('div', 'sub', sub || '');
+  const body = el('div', 'body');
+  const foot = el('div', 'foot');
+  const cancel = el('button', 'clay-btn ghost small', '取消');
+  const ok = el('button', 'clay-btn small', okText);
+  foot.append(cancel, ok);
+  box.append(h, s, body, foot);
+  mask.appendChild(box);
+  document.body.appendChild(mask);
+  buildBody(body);
+  const close = () => mask.remove();
+  cancel.onclick = close;
+  mask.onclick = (e) => { if (e.target === mask) close(); };
+  ok.onclick = async () => {
+    ok.disabled = true;
+    try { await onOk(); close(); } catch (e) { log('操作失败：' + e); ok.disabled = false; }
+  };
+  return { close, body };
+}
+
+/* ================= 预览扩展信息 ================= */
+
+function applyMetaExtras(m) {
+  S.hasAudio = !!m.has_audio;
+  const au = $('#au');
+  if (au) {
+    if (S.hasAudio) {
+      if (!au.src || au.dataset.key !== String(m.audio_key || m.duration)) {
+        au.dataset.key = String(m.audio_key || m.duration);
+        au.src = '/api/audio?v=' + Date.now();
+      }
+    } else {
+      au.removeAttribute('src');
+    }
+  }
+  const sc = $('#screen');
+  if (sc && m.canvas) {
+    sc.style.aspectRatio = `${m.canvas[0]} / ${m.canvas[1]}`;
+    S.lastFrameT = -1;
+  }
+  const tr = $('#btn-tracks');
+  if (tr) {
+    tr.disabled = !(m.tracks && m.tracks.length > 1);
+    tr.textContent = m.tracks && m.tracks.length > 1
+      ? `轨道（${m.track_index + 1}/${m.tracks.length}）…` : '轨道…';
+  }
+  if (m.demo) {
+    setStatus('演示模式：没有乐谱，口型循环', 'warn');
+    $('#start').disabled = true;
+    $('#quick').disabled = true;
+    $('#cover-hint').textContent = '演示模式不支持帧覆盖';
+  } else {
+    setStatus('素材就绪');
+    $('#start').disabled = false;
+    $('#quick').disabled = false;
+  }
+  if (m.demo !== S.demoOld) {
+    S.demoOld = m.demo;
+    requestFrame(true);
+  }
+}
+
+/* ================= 轨道选择 ================= */
+
+function openTracks() {
+  if (!S.meta || !S.meta.tracks || S.meta.tracks.length < 2) {
+    log('这个工程只有一条轨道，不用选');
+    return;
+  }
+  let picked = S.meta.track_index || 0;
+  modal('选择轨道', '音符最多、歌词种类最多的通常是主唱；伴奏轨一般只有一两种歌词。',
+    (body) => {
+      S.meta.tracks.forEach((t) => {
+        const item = el('div', 'track-item' + (t.index === picked ? ' on' : ''));
+        const radio = el('div', null, t.index === picked ? '●' : '○');
+        const mid = el('div');
+        mid.append(el('div', null, `${t.index + 1}. ${t.name}`),
+                   el('div', 'meta',
+                      `${t.singer || '无音色'} · ${t.notes} 音符 · ${t.duration}s` +
+                      ` · 力度 ${t.dynamics} 点${t.muted ? ' · 已静音' : ''}`));
+        const tag = el('div', 'hint', t.notes > 200 ? '推荐' : '');
+        item.append(radio, mid, tag);
+        item.onclick = () => {
+          picked = t.index;
+          [...body.children].forEach((c) => {
+            c.classList.remove('on');
+            c.firstChild.textContent = '○';
+          });
+          item.classList.add('on');
+          radio.textContent = '●';
+        };
+        body.appendChild(item);
+      });
+    },
+    async () => {
+      await api('set_track', { index: picked });
+      const b = await api('boot');
+      S.spec = b.spec;
+      renderAssets();
+      await prepare();
+      log('已切换到轨道 ' + (picked + 1));
+    }, '用这条轨道');
+}
+
+/* ================= 参数映射表 ================= */
+
+const MOD_SRC = [['velocity', '音符力度'], ['dynamics', '力度'], ['loudness', '响度'],
+                 ['opening', '口型开合'], ['tension', '张力'], ['breathiness', '气声'],
+                 ['accent', '重音'], ['pitchBend', '弯音']];
+
+function openModMap() {
+  const cur = (S.bootModLinks && S.bootModLinks.length) ? S.bootModLinks
+    : (S.adv.mod_links ? JSON.parse(S.adv.mod_links) : []);
+  let links = JSON.parse(JSON.stringify(cur));
+  const params = (S.meta && S.meta.params) || [];
+  const srcOpts = MOD_SRC.slice();
+  params.forEach((p) => {
+    if (!srcOpts.some((x) => x[0] === p)) srcOpts.push([p, SRC_LABEL[p] || p]);
+  });
+
+  modal('参数映射', '把工程里的参数映射到动画通道。幅度 0.5 ≈ 最强时放大 50%；1.0 ≈ 放大 100%。',
+    (body) => {
+      const list = el('div', 'body');
+      const draw = () => {
+        list.innerHTML = '';
+        const head = el('div', 'row head');
+        head.append(el('div', null, '源参数'), el('div', null, '目标通道'),
+                    el('div', null, '幅度'), el('div', null, ''));
+        list.appendChild(head);
+        links.forEach((lk, i) => {
+          const row = el('div', 'row');
+          const s1 = el('select', 'clay-input');
+          srcOpts.forEach(([v, t]) => {
+            const o = el('option', null, t); o.value = v; s1.appendChild(o);
+          });
+          s1.value = lk.src;
+          s1.onchange = () => { lk.src = s1.value; };
+          const s2 = el('select', 'clay-input');
+          Object.entries(TARGET_LABEL).forEach(([v, t]) => {
+            const o = el('option', null, t); o.value = v; s2.appendChild(o);
+          });
+          s2.value = lk.target;
+          s2.onchange = () => { lk.target = s2.value; };
+          const g = el('input', 'clay-input');
+          g.value = lk.gain;
+          g.inputMode = 'decimal';
+          g.onchange = () => { lk.gain = Number(g.value) || 0; };
+          const del = el('button', 'clay-btn ghost small', '✕');
+          del.onclick = () => { links.splice(i, 1); draw(); };
+          row.append(s1, s2, g, del);
+          list.appendChild(row);
+        });
+        const add = el('button', 'clay-btn ghost small', '+ 添加映射');
+        add.onclick = () => { links.push({ src: 'velocity', target: 'bounce', gain: 0.5 }); draw(); };
+        list.appendChild(add);
+      };
+      draw();
+      body.appendChild(list);
+    },
+    async () => {
+      const r = await api('set_mod_links', { links });
+      S.bootModLinks = r.links;
+      await api('save_settings');
+      await prepare();
+      log('参数映射已更新：' + (r.links.length ? r.links.length + ' 条' : '无'));
+    });
+}
+
+/* ================= 口型管理（自定义 + 逐口型大小） ================= */
+
+async function openShapes() {
+  const info = await api('custom_shapes');
+  const custom = info.shapes || {};
+  const scales = info.scales || {};
+  const auto = info.auto || [];
+  let pending = JSON.parse(JSON.stringify(custom));
+  let newScales = Object.assign({}, scales);
+  let added = {};
+
+  modal('口型管理', '自定义口型可以任意命名，之后会出现在覆盖按钮里；逐口型大小用于不同原图尺寸差很多的情况。',
+    (body) => {
+      const sec1 = el('div');
+      sec1.append(el('div', 'side-title', '自定义口型'));
+      const drawList = () => {
+        [...sec1.querySelectorAll('.shape-grid')].forEach((n) => n.remove());
+        const grid = el('div', 'shape-grid');
+        Object.keys(pending).forEach((name) => {
+          const chip = el('div', 'clay-btn ghost small');
+          chip.style.display = 'flex';
+          chip.style.gap = '8px';
+          chip.append(el('span', null, name));
+          const del = el('span', null, '✕');
+          del.style.cursor = 'pointer';
+          del.onclick = () => { delete pending[name]; drawList(); };
+          chip.appendChild(del);
+          grid.appendChild(chip);
+        });
+        if (!Object.keys(pending).length) grid.appendChild(el('span', 'hint', '还没有自定义口型'));
+        sec1.appendChild(grid);
+      };
+      drawList();
+      const form = el('div', 'row');
+      form.style.gridTemplateColumns = '1fr 110px 1fr';
+      const nm = el('input', 'clay-input');
+      nm.placeholder = '名称（如 微笑 / wink）';
+      const pickBtn = el('button', 'clay-btn ghost small', '选图片…');
+      const pathLbl = el('span', 'hint', '未选择');
+      let chosen = '';
+      pickBtn.onclick = async () => {
+        const r = await api('pick', { kind: 'mouth' });
+        if (!r.ok || !r.path) return;
+        chosen = r.path;
+        pathLbl.textContent = shortPath(chosen);
+      };
+      pickBtn.style.gridColumn = '1 / 2';
+      form.append(nm, pickBtn, pathLbl);
+      sec1.appendChild(form);
+      const addBtn = el('button', 'clay-btn ghost small', '+ 添加');
+      addBtn.onclick = async () => {
+        if (!nm.value.trim() || !chosen) { log('名称和图片都要有'); return; }
+        const r = await api('add_custom_shape', { name: nm.value.trim(), path: chosen });
+        if (r.ok) {
+          pending = r.shapes;
+          added[nm.value.trim()] = true;
+          nm.value = '';
+          chosen = '';
+          pathLbl.textContent = '未选择';
+          drawList();
+        }
+      };
+      sec1.appendChild(addBtn);
+
+      const sec2 = el('div');
+      sec2.append(el('div', 'side-title', '逐口型大小（1.0 = 原样）'));
+      const grid2 = el('div', 'shape-grid');
+      auto.forEach((sh) => {
+        const cell = el('div', 'field');
+        cell.style.width = '104px';
+        const lab = el('label', null, sh === 'closed' ? '闭嘴' : sh);
+        const inp = el('input', 'clay-input');
+        inp.value = newScales[sh] ?? '';
+        inp.placeholder = '1.0';
+        inp.onchange = () => {
+          const v = Number(inp.value);
+          if (!v || Math.abs(v - 1) < 1e-6) delete newScales[sh];
+          else newScales[sh] = v;
+        };
+        cell.append(lab, inp);
+        grid2.appendChild(cell);
+      });
+      sec2.appendChild(grid2);
+
+      body.append(sec1, sec2);
+    },
+    async () => {
+      await api('set_mouth_scales', { scales: newScales });
+      await api('save_settings');
+      await prepare();
+      log('口型设置已更新');
+    });
+}
+
+/* ================= 拖拽 / 粘贴导入 ================= */
+
+const EXT_KIND = {
+  '.png': 'image', '.jpg': 'image', '.jpeg': 'image', '.webp': 'image', '.bmp': 'image',
+  '.mid': 'midi', '.midi': 'midi', '.svp': 'midi', '.vpr': 'midi',
+  '.vsqx': 'midi', '.vsq': 'midi', '.ust': 'midi', '.ustx': 'midi',
+  '.wav': 'audio', '.mp3': 'audio', '.flac': 'audio', '.ogg': 'audio', '.m4a': 'audio',
+  '.srt': 'subtitle', '.vtt': 'subtitle', '.lrc': 'subtitle',
+};
+
+function readB64(file) {
+  return new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(String(fr.result));
+    fr.onerror = rej;
+    fr.readAsDataURL(file);
+  });
+}
+
+async function handleDrop(files) {
+  if (!files || !files.length) return;
+  if (files.length === 1 && files[0].webkitRelativePath !== undefined &&
+      files[0].webkitRelativePath !== '') {
+    log('拖文件夹在浏览器壳里拿不到完整路径，请点「选择项目文件夹」');
+    return;
+  }
+  for (const f of files) {
+    const ext = ('.' + (f.name.split('.').pop() || '')).toLowerCase();
+    const kind = EXT_KIND[ext];
+    if (!kind) { log('不认识的文件：' + f.name); continue; }
+    if (f.size > 60 * 1024 * 1024) { log('文件太大：' + f.name); continue; }
+    log('导入 ' + f.name + ' …');
+    const b64 = await readB64(f);
+    const up = await api('upload', { name: f.name, data_b64: b64 });
+    if (!up.ok) { log(up.error); continue; }
+    if (kind === 'image') {
+      if (/嘴|mouth|口/i.test(f.name)) await setAsset('mouth', up.path);
+      else {
+        const g = await api('apply_group', { path: up.path });
+        S.spec = g.spec;
+        renderAssets();
+        scheduleApply(true);
+        log(g.grouped ? '已自动补齐整组' : '已设为立绘');
+      }
+    } else if (kind === 'midi') {
+      await setAsset('midi', up.path);
+    } else if (kind === 'audio') {
+      await setAsset('audio', up.path);
+    } else if (kind === 'subtitle') {
+      await setAsset('subtitle', up.path);
+    }
+  }
+}
+
+function bindDrop() {
+  document.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    document.body.classList.add('dragging');
+  });
+  document.addEventListener('dragleave', (e) => {
+    if (e.relatedTarget === null) document.body.classList.remove('dragging');
+  });
+  document.addEventListener('drop', (e) => {
+    e.preventDefault();
+    document.body.classList.remove('dragging');
+    const items = e.dataTransfer ? e.dataTransfer.files : null;
+    handleDrop(items);
   });
 }

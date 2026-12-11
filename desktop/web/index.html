@@ -30,11 +30,17 @@
       <div class="card">
         <h2><span class="dot"></span>素材</h2>
         <div id="assets"></div>
+        <div class="mini-row">
+          <button class="clay-btn ghost small" id="btn-tracks">轨道…</button>
+          <button class="clay-btn ghost small" id="btn-shapes">口型管理…</button>
+        </div>
         <div class="field span2" style="margin-top:10px">
           <label>效果预设 <span class="unit">（一键套用）</span></label>
           <div style="display:flex;gap:8px">
             <select class="clay-input" id="preset"></select>
             <button class="clay-btn ghost small" id="preset-save">存为预设</button>
+            <button class="clay-btn ghost small" id="preset-import">导入</button>
+            <button class="clay-btn ghost small" id="preset-del">删除</button>
           </div>
         </div>
         <div class="hint" style="margin-top:10px">
@@ -44,7 +50,7 @@
 
       <div class="card">
         <h2><span class="dot" style="background:var(--lavender)"></span>参数
-          <span class="hint" style="margin-left:auto;font-weight:600">改完自动生效</span>
+          <button class="clay-btn ghost small" id="btn-modmap" style="margin-left:auto">参数映射…</button>
         </h2>
         <div id="groups"></div>
       </div>
@@ -58,16 +64,34 @@
         <h2><span class="dot" style="background:var(--mint)"></span>预览
           <span class="hint" id="track-line" style="margin-left:auto;font-weight:600"></span>
         </h2>
-        <div class="screen" id="screen">
-          <div class="placeholder">选好立绘、口型和乐谱后，这里自动加载预览</div>
-          <div class="mbox hidden" id="mbox">
-            <span class="mh nw" data-h="nw"></span><span class="mh ne" data-h="ne"></span>
-            <span class="mh sw" data-h="sw"></span><span class="mh se" data-h="se"></span>
-            <span class="mrot" id="mrot"></span>
+        <div class="preview-body">
+          <div class="screen" id="screen">
+            <div class="placeholder">选好立绘、口型和乐谱后，这里自动加载预览</div>
+            <div class="mbox hidden" id="mbox">
+              <span class="mh nw" data-h="nw"></span><span class="mh ne" data-h="ne"></span>
+              <span class="mh sw" data-h="sw"></span><span class="mh se" data-h="se"></span>
+              <span class="mrot" id="mrot"></span>
+            </div>
+          </div>
+          <div class="preview-side">
+            <div class="info-row" id="info-row"></div>
+            <div class="modbar" id="modbar"></div>
+            <div class="side-cover">
+              <div class="side-title">口型覆盖 <span class="hint" id="cover-hint">改完点「开始生成」即生效</span></div>
+              <div class="shape-row" id="shape-btns"></div>
+              <div class="cover-ops">
+                <button class="clay-switch hold" id="hold" aria-checked="false"></button>
+                <span class="hint">保持</span>
+                <button class="clay-btn ghost small" id="ov-auto">恢复自动</button>
+                <button class="clay-btn ghost small" id="ov-prev" title="上一个覆盖">◀ 之前</button>
+                <button class="clay-btn ghost small" id="ov-next" title="下一个覆盖">之后 ▶</button>
+                <button class="clay-btn ghost small" id="ov-clear">清空</button>
+                <button class="clay-btn ghost small" id="undo">撤销</button>
+                <button class="clay-btn ghost small" id="redo">重做</button>
+              </div>
+            </div>
           </div>
         </div>
-        <div class="info-row" id="info-row"></div>
-        <div class="modbar" id="modbar"></div>
       </div>
 
       <div class="card timeline-card">
@@ -80,23 +104,6 @@
           <button class="clay-btn icon small" data-step="30" title="前进 1 秒">⏭</button>
           <button class="clay-btn ghost small" id="loop">循环：关</button>
           <span class="time"><b id="tc">00:00.000</b> <small id="tc-total">/ 00:00.000</small></span>
-        </div>
-      </div>
-
-      <div class="card cover-card">
-        <h2><span class="dot" style="background:var(--lemon)"></span>口型覆盖
-          <span class="hint" id="cover-hint" style="margin-left:auto">改完点「开始生成」即生效</span>
-        </h2>
-        <div class="shape-row" id="shape-btns"></div>
-        <div class="transport">
-          <button class="clay-switch hold" id="hold" aria-checked="false"></button>
-          <span class="hint" style="margin-right:12px">保持到下一次口型变化</span>
-          <button class="clay-btn ghost small" id="ov-auto">恢复自动</button>
-          <button class="clay-btn ghost small" id="ov-prev">◀ 上一覆盖</button>
-          <button class="clay-btn ghost small" id="ov-next">下一覆盖 ▶</button>
-          <button class="clay-btn ghost small" id="ov-clear">清空</button>
-          <button class="clay-btn ghost small" id="undo">撤销</button>
-          <button class="clay-btn ghost small" id="redo">重做</button>
         </div>
       </div>
 
@@ -117,7 +124,8 @@
       <button class="clay-btn" id="start">③ 开始生成</button>
       <button class="clay-btn lavender small" id="quick">快速预览</button>
       <button class="clay-btn ghost small" id="cancel" disabled>取消</button>
-      <button class="clay-btn mint small" id="open-out" style="margin-left:auto">打开输出文件夹</button>
+      <button class="clay-btn mint small" id="play-out" style="margin-left:auto">播放成片</button>
+      <button class="clay-btn ghost small" id="open-out">打开输出文件夹</button>
     </div>
     <div class="dock-row" style="gap:8px">
       <button class="clay-btn ghost small" id="log-toggle">日志 ▾</button>
@@ -128,5 +136,6 @@
 
 </div>
 <script src="/static/app.js"></script>
+<audio id="au" preload="auto"></audio>
 </body>
 </html>

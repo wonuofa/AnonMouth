@@ -17,6 +17,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 SETTINGS = ROOT / ".lipsync_gui.json"
+UPLOADS = ROOT / ".uploads"
 
 STATE: dict = {
     "spec": {"mode": "overlay"},
@@ -210,7 +211,10 @@ def build(force: bool = False):
         if not spec.get("mouth"):
             return {"error": "还没有口型素材"}
         if not spec.get("midi") and not spec.get("subtitle") and not spec.get("audio"):
-            return {"error": "还没有乐谱 / 字幕"}
+            _build_demo()
+            BUILT.update(cfg=BASE["cfg"], timeline=BASE["base"], syllables=[],
+                         duration=BASE["duration"], signature=_signature())
+            return BUILT
         spec["advanced"] = STATE["advanced"]
         anchor = STATE["anchor"] or STATE["keyframe"].get("anchor")
         try:
@@ -243,6 +247,36 @@ def _apply_overrides(timeline, cfg):
         return timeline
 
 
+DEMO_SEQ = ["closed", "A", "I", "U", "E", "O", "A", "E",
+            "closed", "closed", "O", "U", "I", "A", "closed"]
+DEMO_STEP = 0.42
+
+
+def _demo_ready():
+    spec = STATE["spec"]
+    return bool(spec.get("character") and spec.get("mouth"))
+
+
+def _build_demo():
+    from gui import build_config
+    from lipsync.timeline import Timeline
+    spec = copy.deepcopy(STATE["spec"])
+    spec["advanced"] = STATE["advanced"]
+    cfg = build_config(spec, STATE["anchor"], STATE["language"])
+    shapes = (cfg.get("mouth") or {}).get("shapes") or {}
+    script = [sh if sh in shapes else "closed" for sh in DEMO_SEQ]
+    timeline = Timeline(
+        intervals=[(i * DEMO_STEP, (i + 1) * DEMO_STEP, sh)
+                   for i, sh in enumerate(script)],
+        default_shape="closed")
+    cfg["fps"] = int(float(STATE["advanced"].get("fps", 30) or 30))
+    duration = len(script) * DEMO_STEP
+    BASE.update(sig="__demo__", cfg=cfg, syllables=[], base=timeline,
+                duration=duration)
+    PREVIEW.update(cfg=None, assets=None, width=0)
+    return cfg, timeline, duration
+
+
 def meta():
     b = build()
     if "error" in b:
@@ -272,6 +306,9 @@ def meta():
         "mouth": {"scale": cfg["mouth"].get("scale", 0.9),
                   "rotation": cfg["mouth"].get("rotation", 0.0)},
         "mode": STATE["spec"].get("mode", "overlay"),
+        "demo": BASE["sig"] == "__demo__",
+        "tracks": _track_list(),
+        "track_index": int(STATE["spec"].get("midi_track") or 0),
     }
 
 
@@ -297,6 +334,32 @@ def _image_size():
             return _IMG_CACHE[path]
     except Exception:
         return [0, 0]
+
+
+def _track_list():
+    path = STATE["spec"].get("midi")
+    if not path:
+        return []
+    try:
+        from lipsync.project_parser import parse_project
+        proj = parse_project(path)
+    except Exception:
+        return []
+    out = []
+    for i, tr in enumerate(proj.tracks):
+        out.append({"index": i, "name": tr.name or f"轨道 {i + 1}",
+                    "singer": getattr(tr, "singer", "") or "",
+                    "notes": len(getattr(tr, "notes", []) or []),
+                    "duration": round(float(getattr(tr, "duration", 0) or 0), 1),
+                    "dynamics": int(getattr(tr, "dynamics_points", 0) or 0),
+                    "muted": bool(getattr(tr, "muted", False))})
+    return out
+
+
+def set_track(index: int):
+    STATE["spec"]["midi_track"] = int(index)
+    _invalidate()
+    return {"ok": True, "spec": STATE["spec"]}
 
 
 def _track_line(cfg):
@@ -409,7 +472,7 @@ def set_output(path: str):
     return {"ok": True, "output": auto_output()}
 
 
-def start(quick: bool = False):
+def start(quick: bool = False, force: bool = False):
     """后台跑完整导出（复用 gui.run_pipeline，行为与原版一致）。"""
     if JOB["running"]:
         return {"ok": False, "error": "正在渲染"}
@@ -419,6 +482,18 @@ def start(quick: bool = False):
     out = auto_output()
     if not out:
         return {"ok": False, "error": "没有输出路径"}
+    if Path(out).exists() and not quick and not force:
+        if STATE["advanced"].get("ask_overwrite", True):
+            return {"ok": False, "conflict": True, "output": out,
+                    "error": "输出文件已存在"}
+    if Path(out).exists() and not quick and not STATE["advanced"].get("ask_overwrite", True):
+        # 不问覆盖：自动改名，不破坏已有文件
+        p_out = Path(out)
+        for i in range(1, 100):
+            cand = p_out.with_name(f"{p_out.stem}_{i}{p_out.suffix}")
+            if not cand.exists():
+                out = str(cand)
+                break
     spec = copy.deepcopy(STATE["spec"])
     spec["advanced"] = dict(STATE["advanced"])
     if quick:
@@ -490,6 +565,19 @@ def poll(since: int = 0):
             "error": JOB["error"], "output": JOB["output"]}
 
 
+def play_output():
+    import os
+    import subprocess
+    out = JOB.get("output") or auto_output()
+    if not out or not Path(out).exists():
+        return {"ok": False, "error": "还没有生成文件"}
+    try:
+        os.startfile(out)
+    except Exception:
+        subprocess.Popen(["explorer", out])
+    return {"ok": True}
+
+
 def open_output():
     import subprocess
     out = JOB.get("output") or auto_output()
@@ -530,6 +618,86 @@ def save_preset(name: str):
                   if k in STATE["advanced"]}
     save_user_presets(data)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- 参数映射表
+
+def mod_links() -> str:
+    return STATE["advanced"].get("mod_links") or "[]"
+
+
+def set_mod_links(links: list):
+    clean = []
+    for it in links or []:
+        try:
+            src = str(it.get("src") or "")
+            tgt = str(it.get("target") or "")
+            gain = float(it.get("gain") or 0)
+        except (TypeError, ValueError):
+            continue
+        if src and tgt and abs(gain) > 1e-6:
+            clean.append({"src": src, "target": tgt, "gain": gain})
+    STATE["advanced"]["mod_links"] = json.dumps(clean, ensure_ascii=False)
+    _invalidate()
+    return {"ok": True, "links": clean}
+
+
+# ---------------------------------------------------------------- 自定义口型
+
+def custom_shapes():
+    return {"ok": True, "shapes": STATE["spec"].get("custom_shapes") or {},
+            "scales": json.loads(STATE["advanced"].get("mouth_scales", "{}") or "{}"),
+            "auto": _shape_list(BASE["cfg"]) if BASE.get("cfg") else []}
+
+
+def add_custom_shape(name: str, path: str):
+    if not name or not path:
+        return {"ok": False, "error": "名称和图片都要有"}
+    cs = STATE["spec"].setdefault("custom_shapes", {}) or {}
+    cs[str(name).strip()] = path
+    STATE["spec"]["custom_shapes"] = cs
+    _invalidate()
+    return {"ok": True, "shapes": cs}
+
+
+def remove_custom_shape(name: str):
+    cs = STATE["spec"].get("custom_shapes") or {}
+    cs.pop(str(name), None)
+    STATE["spec"]["custom_shapes"] = cs or None
+    _invalidate()
+    return {"ok": True, "shapes": cs}
+
+
+def set_mouth_scales(scales: dict):
+    clean = {}
+    for k, v in (scales or {}).items():
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        if abs(f - 1.0) > 1e-6:
+            clean[str(k)] = round(f, 3)
+    STATE["advanced"]["mouth_scales"] = json.dumps(clean, ensure_ascii=False)
+    _invalidate()
+    return {"ok": True, "scales": clean}
+
+
+# ---------------------------------------------------------------- 上传（拖拽/粘贴文件）
+
+def upload(name: str, data_b64: str):
+    import base64
+    import time as _t
+    UPLOADS.mkdir(exist_ok=True)
+    safe = Path(str(name or "file")).name
+    if not safe:
+        safe = "file"
+    ext = Path(safe).suffix.lower()
+    target = UPLOADS / f"{int(_t.time() * 1000)}_{safe}"
+    try:
+        target.write_bytes(base64.b64decode(data_b64.split(",")[-1]))
+    except Exception as exc:
+        return {"ok": False, "error": f"存不下这个文件：{exc}"}
+    return {"ok": True, "path": str(target), "ext": ext}
 
 
 # ---------------------------------------------------------------- 帧覆盖
@@ -688,6 +856,30 @@ def nudge_mouth(scale_mul: float = 1.0, rot_delta: float = 0.0,
 
 # ---------------------------------------------------------------- 汇总
 
+def delete_preset(name: str):
+    from gui import load_user_presets, save_user_presets
+    data = load_user_presets()
+    if name not in data:
+        return {"ok": False, "error": "内置预设不能删"}
+    data.pop(name)
+    save_user_presets(data)
+    return {"ok": True}
+
+
+def import_preset(path: str):
+    from gui import load_user_presets, save_user_presets
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception as exc:
+        return {"ok": False, "error": f"读不了：{exc}"}
+    if not isinstance(data, dict):
+        return {"ok": False, "error": "预设文件格式不对"}
+    cur = load_user_presets()
+    cur.update(data)
+    save_user_presets(cur)
+    return {"ok": True, "names": list(cur)}
+
+
 def boot():
     from gui import BUILTIN_PRESETS, load_user_presets
     names = list(dict(BUILTIN_PRESETS)) + [n for n in load_user_presets()
@@ -702,6 +894,8 @@ def boot():
         "formats": list(FORMATS),
         "presets": names,
         "output": auto_output(),
+        "mod_links": json.loads(STATE["advanced"].get("mod_links") or "[]"),
+        "custom_shapes": STATE["spec"].get("custom_shapes") or {},
         "title": "自动对口型 · 粘土版",
     }
 
@@ -711,14 +905,20 @@ def call(fn: str, args: dict | None = None):
     table = {"boot": boot, "pick": pick, "scan": scan, "apply_group": apply_group,
              "set_spec": set_spec, "set_adv": set_adv, "meta": meta,
              "start": start, "cancel": cancel, "poll": poll,
-             "open_output": open_output, "set_output": set_output,
+             "open_output": open_output, "play_output": play_output, "set_output": set_output,
              "presets": presets, "apply_preset": apply_preset,
              "save_preset": save_preset, "save_settings": save_settings,
              "set_override": set_override, "set_overrides": set_overrides,
              "remove_override": remove_override,
              "clear_overrides": clear_overrides, "save_project": save_project,
              "open_project": open_project, "mouthbox": mouthbox,
-             "nudge_anchor": nudge_anchor, "nudge_mouth": nudge_mouth}
+             "nudge_anchor": nudge_anchor, "nudge_mouth": nudge_mouth,
+             "tracks": _track_list, "set_track": set_track,
+             "mod_links": mod_links, "set_mod_links": set_mod_links,
+             "custom_shapes": custom_shapes, "add_custom_shape": add_custom_shape,
+             "remove_custom_shape": remove_custom_shape,
+             "set_mouth_scales": set_mouth_scales, "upload": upload,
+             "delete_preset": delete_preset, "import_preset": import_preset}
     fn_ = table.get(fn)
     if not fn_:
         return {"ok": False, "error": f"未知接口 {fn}"}
