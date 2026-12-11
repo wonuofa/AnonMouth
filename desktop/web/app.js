@@ -739,21 +739,20 @@ function seek(t) {
 
 let pollTimer = null;
 
-async function start(quick, force = false) {
-  const r = await api('start', { quick, force });
+async function start(force = false) {
+  const r = await api('start', { force });
   if (r.ok === false && r.conflict) {
     const yes = confirm('输出文件已存在：\n' + r.output + '\n\n要覆盖它吗？取消 = 自动改名');
-    if (yes) return start(quick, true);
+    if (yes) return start(true);
     await api('set_output', { path: '' });
-    return start(quick, true);
+    return start(true);
   }
   if (!r.ok) { log('无法开始：' + r.error); return; }
   $('#out-path').textContent = r.output;
   $('#start').disabled = true;
-  $('#quick').disabled = true;
   $('#cancel').disabled = false;
   $('#bar').style.width = '0%';
-  log(quick ? '开始快速预览…' : '开始生成…');
+  log('开始生成…');
   pollTimer = setInterval(pollJob, 500);
 }
 
@@ -769,8 +768,7 @@ async function pollJob() {
   if (!r.running) {
     clearInterval(pollTimer); pollTimer = null;
     $('#start').disabled = false;
-    $('#quick').disabled = false;
-    $('#cancel').disabled = true;
+      $('#cancel').disabled = true;
     if (r.error) { setStatus('渲染失败', 'bad'); log('失败：' + r.error); }
     else { setStatus('渲染完成'); log('输出：' + (r.output || '')); }
   }
@@ -899,7 +897,6 @@ function bind() {
     $('#log-toggle').textContent = hidden ? '日志 ▾' : '日志 ▴';
   };
   $('#start').onclick = () => start(false);
-  $('#quick').onclick = () => start(true);
   $('#cancel').onclick = () => api('cancel');
   $('#open-out').onclick = () => api('open_output');
   $('#play-out').onclick = async () => {
@@ -1424,13 +1421,11 @@ function applyMetaExtras(m) {
   if (m.demo) {
     setStatus('演示模式：没有乐谱，口型循环', 'warn');
     $('#start').disabled = true;
-    $('#quick').disabled = true;
-    $('#cover-hint').textContent = '演示模式不支持帧覆盖';
+      $('#cover-hint').textContent = '演示模式不支持帧覆盖';
   } else {
     setStatus('素材就绪');
     $('#start').disabled = false;
-    $('#quick').disabled = false;
-  }
+    }
   if (m.demo !== S.demoOld) {
     S.demoOld = m.demo;
     requestFrame(true);

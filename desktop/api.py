@@ -754,7 +754,7 @@ def set_output(path: str):
     return {"ok": True, "output": auto_output()}
 
 
-def start(quick: bool = False, force: bool = False):
+def start(force: bool = False):
     """后台跑完整导出（复用 gui.run_pipeline，行为与原版一致）。"""
     if JOB["running"]:
         return {"ok": False, "error": "正在渲染"}
@@ -764,11 +764,11 @@ def start(quick: bool = False, force: bool = False):
     out = auto_output()
     if not out:
         return {"ok": False, "error": "没有输出路径"}
-    if Path(out).exists() and not quick and not force:
+    if Path(out).exists() and not force:
         if STATE["advanced"].get("ask_overwrite", True):
             return {"ok": False, "conflict": True, "output": out,
                     "error": "输出文件已存在"}
-    if Path(out).exists() and not quick and not STATE["advanced"].get("ask_overwrite", True):
+    if Path(out).exists() and not STATE["advanced"].get("ask_overwrite", True):
         # 不问覆盖：自动改名，不破坏已有文件
         p_out = Path(out)
         for i in range(1, 100):
@@ -778,11 +778,6 @@ def start(quick: bool = False, force: bool = False):
                 break
     spec = copy.deepcopy(STATE["spec"])
     spec["advanced"] = dict(STATE["advanced"])
-    if quick:
-        spec["advanced"]["quick"] = True
-        spec["advanced"]["render_quality"] = "标准（快，推荐）"
-        p = Path(out)
-        out = str(p.with_name(p.stem + "_预览" + p.suffix))
     JOB.update(running=True, lines=[], progress=0.0, error="", output=out,
                cancel=threading.Event())
     q: queue.Queue = queue.Queue()
