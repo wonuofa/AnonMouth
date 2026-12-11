@@ -646,12 +646,14 @@ def apply_advanced(cfg: dict, adv: dict, factor: float) -> None:
     dx = _num(adv.get("char_dx"), 0.0, float, -5000, 5000)
     dyv = _num(adv.get("char_dy"), 0.0, float, -5000, 5000)
     extra = _num(adv.get("char_scale"), 0.9, float, 0.05, 5)
-    cfg["character"]["x"] = W / 2 + dx * factor
-    cfg["character"]["y"] = H / 2 + dyv * factor
+    # dx/dy 是「画布像素」：在预览上拖立绘时改的就是这个，
+    # 不要再乘 factor（否则自定义画幅下拖 100px 只走一半）
+    cfg["character"]["x"] = W / 2 + dx
+    cfg["character"]["y"] = H / 2 + dyv
     cfg["character"]["scale"] = factor * extra
     # 闭眼叠加图锚点跟随立绘
-    cfg["eyes"]["anchor_x"] = W / 2 + dx * factor
-    cfg["eyes"]["anchor_y"] = H / 2 + dyv * factor
+    cfg["eyes"]["anchor_x"] = W / 2 + dx
+    cfg["eyes"]["anchor_y"] = H / 2 + dyv
 
     # ---- 背景 ----
     bg = str(adv.get("bg_style") or "深色")
@@ -675,6 +677,12 @@ def apply_advanced(cfg: dict, adv: dict, factor: float) -> None:
                                                 (24, 24, 28, 255))
     else:
         cfg["canvas"]["background"] = [24, 24, 28, 255]
+
+    # 背景图怎么摆：铺满 / 拉伸 + 缩放% + 偏移（画布像素）
+    cfg["canvas"]["bg_fit"] = str(adv.get("bg_fit") or "铺满")
+    cfg["canvas"]["bg_scale"] = _num(adv.get("bg_scale"), 100.0, float, 20, 600) / 100.0
+    cfg["canvas"]["bg_dx"] = _num(adv.get("bg_dx"), 0.0, float, -8000, 8000)
+    cfg["canvas"]["bg_dy"] = _num(adv.get("bg_dy"), 0.0, float, -8000, 8000)
 
     # ---- 呼吸缩放（独立开关）----
     br = cfg["character"].setdefault("breath", {})
@@ -823,11 +831,18 @@ def build_config(spec: dict, anchor: tuple[float, float], language: str) -> dict
 
     with Image.open(spec["character"]) as im:
         iw, ih = im.size
-    factor = min(1.0, 2560 / max(iw, ih))
-    if adv.get("quick"):
-        # 快速预览：半尺寸，进一步提速
-        factor *= 0.5
-    W, H = round(iw * factor), round(ih * factor)
+    # 画幅：默认跟立绘同尺寸；填了宽高就用它（H.264 要求偶数，这里直接对齐）
+    cw = int(_num(adv.get("canvas_w"), 0, float, 0, 8192))
+    chh = int(_num(adv.get("canvas_h"), 0, float, 0, 8192))
+    if cw >= 64 and chh >= 64:
+        W, H = cw - cw % 2, chh - chh % 2
+        # 立绘按「装进画布」的比例缩放，之后再乘用户的立绘缩放
+        factor = min(W / iw, H / ih)
+    else:
+        factor = min(1.0, 2560 / max(iw, ih))
+        if adv.get("quick"):
+            factor *= 0.5      # 老 Tk 版还在用
+        W, H = round(iw * factor), round(ih * factor)
     cfg["canvas"]["width"] = W
     cfg["canvas"]["height"] = H
 

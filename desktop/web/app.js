@@ -13,7 +13,7 @@ const el = (tag, cls, text) => {
 const S = {
   schema: [], spec: {}, adv: {}, meta: null,
   shapes: [], mode: 'overlay', hold: false, undo: [], redo: [],
-  mouthSel: false, collapsed: false, formats: [],
+  mouthSel: false, charSel: false, collapsed: false, formats: [],
   innerDrag: false,          // 页面内部拖动（拖预览图/拖嘴巴框）时为 true
   mouthBox: { rect: null, canvas: null, k: 1 },
   t: 0, duration: 0, fps: 30, playing: false, loop: false,
@@ -216,6 +216,8 @@ function renderParams() {
             r.appendChild(bgColorField());
           } else if (pt.t === 'bgimage') {
             r.appendChild(bgImageField());
+          } else if (pt.key) {
+            r.appendChild(paramField(pt.key, pt.label, pt.w || 6));
           }
         }
         body.appendChild(r);
@@ -542,7 +544,7 @@ function requestFrame(force = false) {
     node.dataset.loaded = '1';
     S.frames = (S.frames || 0) + 1;
     document.body.dataset.frames = S.frames;
-    if (!S.playing) refreshMouthBox();
+    if (!S.playing) { refreshMouthBox(); refreshCharBox(); }
     if (S.framePending) { S.framePending = false; requestFrame(true); }
   };
   node.onerror = () => {
@@ -1341,11 +1343,39 @@ function bindExtra() {
     log('已删除：' + name);
   };
   bindMouth();
+  bindChar();
   bindDrop();
   $('#mouthsel').onclick = () => {
     S.mouthSel = !S.mouthSel;
+    if (S.mouthSel && S.charSel) {      // 两个框互斥，避免叠在一起点不到
+      S.charSel = false;
+      $('#charsel').setAttribute('aria-checked', 'false');
+      hideCBox();
+    }
     $('#mouthsel').setAttribute('aria-checked', String(S.mouthSel));
     if (S.mouthSel) refreshMouthBox(); else { hideMBox(); api('save_settings'); }
+  };
+  $('#charsel').onclick = () => {
+    S.charSel = !S.charSel;
+    if (S.charSel && S.mouthSel) {
+      S.mouthSel = false;
+      $('#mouthsel').setAttribute('aria-checked', 'false');
+      hideMBox();
+    }
+    $('#charsel').setAttribute('aria-checked', String(S.charSel));
+    if (S.charSel) {
+      refreshCharBox();
+      log('拖动立绘框移动位置，四角/滚轮缩放');
+    } else { hideCBox(); api('save_settings'); }
+  };
+  $('#c-shrink').onclick = () => scaleChar(1 / 1.05);
+  $('#c-grow').onclick = () => scaleChar(1.05);
+  $('#c-reset').onclick = () => {
+    S.adv.char_dx = '0';
+    S.adv.char_dy = '0';
+    scheduleApply(true);
+    log('立绘已回到画布中央');
+    setTimeout(refreshCharBox, 600);
   };
   $('#m-shrink').onclick = () => nudgeScale(1 / 1.05);
   $('#m-grow').onclick = () => nudgeScale(1.05);
@@ -1765,4 +1795,129 @@ function bindDrop() {
     if (!items || !items.length) return;
     handleDrop(items);
   });
+}
+
+
+/* ================= 预览上拖立绘 ================= */
+
+function hideCBox() {
+  const b = $('#cbox');
+  if (b) b.classList.add('hidden');
+}
+
+async function refreshCharBox() {
+  if (!S.meta || S.playing || !S.charSel) { hideCBox(); return; }
+  const img = $('#screen img');
+  if (!img || !img.naturalWidth) { hideCBox(); return; }
+  const w = S.frameW || img.naturalWidth;
+  let r;
+  try { r = await api('charbox', { t: S.t, w }); } catch (e) { return; }
+  if (!r.ok || !r.rect) { hideCBox(); return; }
+  requestAnimationFrame(() => placeCharBox(r));
+  setTimeout(() => { if (S.meta) placeCharBox(r); }, 160);
+}
+
+function placeCharBox(r) {
+  if (!S.charSel) return;
+  const img = $('#screen img');
+  if (!img) return;
+  const ir = img.getBoundingClientRect();
+  const sr = $('#screen').getBoundingClientRect();
+  const [cw, ch] = r.canvas;
+  const k = Math.min(ir.width / cw, ir.height / ch);
+  const ox = ir.left - sr.left + (ir.width - cw * k) / 2;
+  const oy = ir.top - sr.top + (ir.height - ch * k) / 2;
+  const [cx, cy, bw, bh] = r.rect;
+  S.charBox = { rect: r.rect, canvas: r.canvas, k, ox, oy };
+  const box = $('#cbox');
+  box.style.left = (ox + (cx - bw / 2) * k) + 'px';
+  box.style.top = (oy + (cy - bh / 2) * k) + 'px';
+  box.style.width = Math.max(20, bw * k) + 'px';
+  box.style.height = Math.max(20, bh * k) + 'px';
+  box.classList.remove('hidden');
+  syncCharInputs(r);
+}
+
+function syncCharInputs() {
+  const dx = document.querySelector('[data-key="char_dx"]');
+  const dy = document.querySelector('[data-key="char_dy"]');
+  const sc = document.querySelector('[data-key="char_scale"]');
+  if (dx) dx.value = S.adv.char_dx ?? '';
+  if (dy) dy.value = S.adv.char_dy ?? '';
+  if (sc) sc.value = S.adv.char_scale ?? '';
+}
+
+function nudgeChar(dx, dy) {
+  if (!dx && !dy) return;
+  api('nudge_char', { dx, dy }).then((r) => {
+    if (r.ok) { S.adv.char_dx = r.dx.toFixed ? r.dx.toFixed(1) : String(r.dx);
+                S.adv.char_dy = r.dy.toFixed ? r.dy.toFixed(1) : String(r.dy);
+                syncCharInputs(); }
+  });
+}
+
+function scaleChar(mul) {
+  if (!mul || Math.abs(mul - 1) < 1e-4) return;
+  api('scale_char', { mul }).then((r) => {
+    if (r.ok) { S.adv.char_scale = String(r.scale); syncCharInputs(); }
+    requestFrame(true);
+    setTimeout(refreshCharBox, 150);
+  });
+}
+
+function bindChar() {
+  const box = $('#cbox');
+  const screen = $('#screen');
+  if (!box || !screen) return;
+  let drag = null, last = null, center = null;
+
+  box.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    let mode = 'move';
+    if (e.target.dataset && e.target.dataset.h) mode = e.target.dataset.h;
+    if (e.target.id === 'cgrip') mode = 'move';
+    drag = { mode };
+    last = { x: e.clientX, y: e.clientY, dist: null };
+    const k = (S.charBox && S.charBox.k) || 1;
+    const r = (S.charBox && S.charBox.rect) || [0, 0, 1, 1];
+    center = { x: S.charBox.ox + r[0] * k, y: S.charBox.oy + r[1] * k };
+    box.setPointerCapture(e.pointerId);
+  });
+
+  box.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const k = (S.charBox && S.charBox.k) || 1;
+    if (drag.mode === 'move') {
+      const mx = e.clientX - last.x;
+      const my = e.clientY - last.y;
+      last.x = e.clientX; last.y = e.clientY;
+      box.style.left = (parseFloat(box.style.left) + mx) + 'px';
+      box.style.top = (parseFloat(box.style.top) + my) + 'px';
+      nudgeChar(mx / k, my / k);
+      requestFrame(true);
+      return;
+    }
+    const dist = Math.hypot(e.clientX - center.x, e.clientY - center.y);
+    if (last.dist == null) { last.dist = dist; return; }
+    const mul = Math.max(0.94, Math.min(1.06, dist / Math.max(last.dist, 1)));
+    last.dist = dist;
+    scaleChar(mul);
+  });
+
+  const end = () => {
+    if (!drag) return;
+    drag = null; last = null;
+    api('save_settings');
+    refreshCharBox();
+  };
+  box.addEventListener('pointerup', end);
+  box.addEventListener('pointercancel', end);
+
+  box.addEventListener('wheel', (e) => {
+    if (!S.charSel) return;
+    e.preventDefault();
+    e.stopPropagation();
+    scaleChar(e.deltaY < 0 ? 1.04 : 1 / 1.04);
+  }, { passive: false });
 }

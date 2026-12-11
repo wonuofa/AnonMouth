@@ -94,6 +94,8 @@ GROUPS = [
         _row(_f("fps", "帧率 fps"), _f("mouth_scale", "口型缩放"),
              _f("char_scale", "立绘缩放"), _f("tail", "结尾留白(秒)")),
         _row(_f("char_dx", "立绘水平偏移(px)"), _f("char_dy", "立绘垂直偏移(px)")),
+        _row(_f("canvas_w", "画幅宽 px（0=跟随立绘）", 8),
+             _f("canvas_h", "画幅高 px（0=跟随立绘）", 8)),
         {"t": "inline", "parts": [
             {"t": "label", "text": "歌词语言："},
             _select("language", "", [["auto", "auto"], ["zh", "zh"], ["ja", "ja"],
@@ -111,6 +113,13 @@ GROUPS = [
         {"t": "inline", "parts": [
             {"t": "bgcolor"},
             {"t": "bgimage"},
+        ]},
+        {"t": "inline", "parts": [
+            {"t": "label", "text": "背景适配："},
+            _select("bg_fit", "", [["铺满", "铺满（裁切）"], ["拉伸", "拉伸（变形）"]], 9),
+            _f("bg_scale", "缩放%", 5),
+            _f("bg_dx", "偏移X", 5),
+            _f("bg_dy", "偏移Y", 5),
         ]},
         _check("gpu", "GPU 渲染（实验性，仅 MP4；失败自动回退 CPU）"),
         _check("ask_overwrite", "输出文件已存在时先询问（关=自动改名，不覆盖）"),
@@ -136,5 +145,7 @@ def defaults() -> dict:
               "mod_links": '[{"src": "velocity", "target": "mouth", "gain": 0.35}, '
                            '{"src": "velocity", "target": "bounce", "gain": 0.5}]',
               "heat_enabled": False, "mouth_mirror": False,
-              "bg_color": "#18181c", "bg_image": ""})
+              "bg_color": "#18181c", "bg_image": "",
+              "bg_fit": "铺满", "bg_scale": "100", "bg_dx": "0", "bg_dy": "0",
+              "canvas_w": "0", "canvas_h": "0"})
     return d

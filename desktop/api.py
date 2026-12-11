@@ -1026,6 +1026,74 @@ def clear_overrides():
     return {"ok": True, "overrides": []}
 
 
+# ---------------------------------------------------------------- 立绘交互
+
+def _preview_ratio(cfg) -> float:
+    """预览画布 / 完整画布 的比例；拖动换算是按「完整画布像素」存。"""
+    full = (BASE.get("cfg") or {}).get("canvas", {}).get("width") or 0
+    if not full:
+        return 1.0
+    return max(1e-6, float(cfg["canvas"]["width"]) / float(full))
+
+
+def charbox(t: float = 0.0, w: int = 900):
+    """立绘在预览帧里的包围盒，给前端画拖拽框。"""
+    from lipsync.renderer import plan_frame
+    b = build()
+    if "error" in b:
+        return {"ok": False, "error": b["error"]}
+    cfg, assets = preview_cfg(w)
+    if not cfg:
+        return {"ok": False}
+    blinks = _blinks_for(cfg, b["duration"])
+    _bg, sprites = plan_frame(assets, cfg, b["timeline"], float(t), blinks)
+    body = None
+    for key, _img, px, py, sw, sh, *_rest in sprites:
+        if key in ("char", "charblink") or key.startswith("swap"):
+            body = [px, py, sw, sh]
+            break
+    adv = STATE["advanced"]
+    return {"ok": True, "rect": body,
+            "canvas": [cfg["canvas"]["width"], cfg["canvas"]["height"]],
+            "dx": float(adv.get("char_dx") or 0),
+            "dy": float(adv.get("char_dy") or 0),
+            "scale": float(adv.get("char_scale") or 0.9)}
+
+
+def nudge_char(dx: float, dy: float):
+    """拖动立绘：dx/dy 是「预览画布像素」，存成完整画布像素。"""
+    cfg = PREVIEW.get("cfg")
+    if not cfg:
+        cfg, _a = preview_cfg(PREVIEW.get("width") or 900)
+    if not cfg:
+        return {"ok": False, "error": "预览还没准备好"}
+    cfg["character"]["x"] = float(cfg["character"].get("x", 0)) + float(dx)
+    cfg["character"]["y"] = float(cfg["character"].get("y", 0)) + float(dy)
+    p = _preview_ratio(cfg)
+    adv = STATE["advanced"]
+    adv["char_dx"] = f"{float(adv.get('char_dx') or 0) + float(dx) / p:.1f}"
+    adv["char_dy"] = f"{float(adv.get('char_dy') or 0) + float(dy) / p:.1f}"
+    return {"ok": True, "dx": float(adv["char_dx"]), "dy": float(adv["char_dy"])}
+
+
+def scale_char(mul: float = 1.0):
+    """四角拖拉立绘缩放：按倍数调整，存成 char_scale。"""
+    cfg = PREVIEW.get("cfg")
+    if not cfg:
+        cfg, _a = preview_cfg(PREVIEW.get("width") or 900)
+    if not cfg:
+        return {"ok": False, "error": "预览还没准备好"}
+    mul = max(0.5, min(2.0, float(mul or 1.0)))
+    cur = float(cfg["character"].get("scale", 1.0) or 1.0)
+    new = max(0.02, min(12.0, cur * mul))
+    cfg["character"]["scale"] = new
+    ratio = new / max(cur, 1e-6)          # 被夹紧时用真实比例，别用请求值
+    adv = STATE["advanced"]
+    base = float(adv.get("char_scale") or 0.9)
+    adv["char_scale"] = f"{max(0.02, min(8.0, base * ratio)):.4f}"
+    return {"ok": True, "scale": float(adv["char_scale"])}
+
+
 # ---------------------------------------------------------------- 工程文件
 
 PROJECT_EXT = ".wtf"      # 自家工程的“皮”，内容仍是 JSON（按 JSON 解析）
@@ -1223,6 +1291,8 @@ def call(fn: str, args: dict | None = None):
              "clear_overrides": clear_overrides, "save_project": save_project,
              "open_project": open_project, "mouthbox": mouthbox,
              "nudge_anchor": nudge_anchor, "nudge_mouth": nudge_mouth,
+             "charbox": charbox, "nudge_char": nudge_char,
+             "scale_char": scale_char,
              "tracks": _track_list, "set_track": set_track, "autopair": autopair,
              "suggest": suggest,
              "mod_links": mod_links, "set_mod_links": set_mod_links,

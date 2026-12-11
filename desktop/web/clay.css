@@ -586,3 +586,37 @@ body.dragging .card { box-shadow: 0 0 0 3px rgba(248,180,217,.5), var(--shadow-c
 }
 .mbox.off .mgrip { border-color: #ff8b7a; color: #c0392b; }
 .mbox.off .mang { background: #c0392b; }
+
+/* ---------------- 立绘拖拽框（和嘴巴框同一套手感，换成薄荷色） ---------------- */
+.cbox {
+  position: absolute; box-sizing: border-box;
+  min-width: 40px; min-height: 40px;
+  cursor: move; touch-action: none;
+}
+.cbox.hidden { display: none; }
+.cbox .cframe {
+  position: absolute; inset: 0;
+  border: 2px dashed rgba(167, 243, 208, .95);
+  border-radius: 14px;
+  background: rgba(167, 243, 208, .10);
+  pointer-events: none;
+}
+.cbox .ch {
+  position: absolute; width: 18px; height: 18px; border-radius: 6px;
+  background: #fff; border: 2px solid var(--mint);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .35);
+}
+.cbox .ch.nw { left: -9px; top: -9px; cursor: nwse-resize; }
+.cbox .ch.ne { right: -9px; top: -9px; cursor: nesw-resize; }
+.cbox .ch.sw { left: -9px; bottom: -9px; cursor: nesw-resize; }
+.cbox .ch.se { right: -9px; bottom: -9px; cursor: nwse-resize; }
+.cbox .cgrip {
+  position: absolute; left: 50%; bottom: 6px; margin-left: -15px;
+  width: 30px; height: 30px; border-radius: 12px;
+  display: grid; place-items: center;
+  background: linear-gradient(180deg, #fff, #e9fbf2);
+  border: 2px solid var(--mint); color: #2f8a63;
+  font-size: 15px; cursor: grab;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, .35);
+}
+.cbox .cgrip:active { cursor: grabbing; }

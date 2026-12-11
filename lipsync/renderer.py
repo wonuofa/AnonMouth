@@ -1094,10 +1094,16 @@ def _background_layer(cfg: dict, size: tuple[int, int]):
 
     每帧都重读图片太慢，这里按 (路径, 画布尺寸) 缓存一张。
     """
-    path = (cfg.get("canvas") or {}).get("background_path")
+    cc = cfg.get("canvas") or {}
+    path = cc.get("background_path")
     if not path:
         return None
-    key = (str(path), int(size[0]), int(size[1]))
+    fit = str(cc.get("bg_fit") or "铺满")
+    scale = max(0.2, min(6.0, float(cc.get("bg_scale", 1.0) or 1.0)))
+    dx = float(cc.get("bg_dx", 0) or 0)
+    dy = float(cc.get("bg_dy", 0) or 0)
+    w, h = int(size[0]), int(size[1])
+    key = (str(path), w, h, fit, round(scale, 3), round(dx, 1), round(dy, 1))
     if _BG_CACHE["key"] == key and _BG_CACHE["img"] is not None:
         return _BG_CACHE["img"]
     try:
@@ -1105,16 +1111,28 @@ def _background_layer(cfg: dict, size: tuple[int, int]):
             src = im.convert("RGBA")
     except Exception:
         return None
-    w, h = size
     sw, sh = src.size
     if sw <= 0 or sh <= 0:
         return None
-    k = max(w / sw, h / sh)
-    nw, nh = max(1, round(sw * k)), max(1, round(sh * k))
-    big = src.resize((nw, nh), Image.LANCZOS)
-    left = max(0, (nw - w) // 2)
-    top = max(0, (nh - h) // 2)
-    bg = big.crop((left, top, left + w, top + h))
+    if fit.startswith("拉伸"):
+        nw, nh = w, h
+    else:                              # 铺满：等比放大到盖住画布
+        k = max(w / sw, h / sh) * scale
+        nw, nh = max(1, round(sw * k)), max(1, round(sh * k))
+    # 偏移只在「图比画布大」的那个方向上有效，否则会露出空白
+    max_dx = max(0.0, (nw - w) / 2.0)
+    max_dy = max(0.0, (nh - h) / 2.0)
+    dx = max(-max_dx, min(max_dx, dx))
+    dy = max(-max_dy, min(max_dy, dy))
+    big = src if (nw, nh) == src.size else src.resize((nw, nh), Image.LANCZOS)
+    bg = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    # 居中后叠加用户偏移；超出画布的部分由画布边界裁掉
+    left = round((w - nw) / 2 + dx)
+    top = round((h - nh) / 2 + dy)
+    if 0 <= left and 0 <= top and left + nw <= w and top + nh <= h:
+        bg.alpha_composite(big, (left, top))
+    else:
+        bg.paste(big, (left, top), big)   # 偏移出界：paste 自带裁切
     _BG_CACHE.update(key=key, img=bg)
     return bg
 
