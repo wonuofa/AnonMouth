@@ -234,6 +234,43 @@ def _center_paste(base: Image.Image, overlay: Image.Image, cx: float, cy: float)
 
 MOD_TARGETS = ("mouth", "mouth_h", "bounce", "body", "breath", "spin")
 
+# 参数映射的统一夹紧区间：所有通道（立绘的弹跳/整体缩放，嘴大小/嘴高）共用。
+# 以前嘴部是 0.25~3.0，立绘是 0.05~4.0，同一个参数驱动时幅度上限对不上。
+MOD_MIN = 0.05
+MOD_MAX = 4.0
+
+
+def _clamp_mod(f: float) -> float:
+    """把映射乘数夹到统一区间（连续，不量化）。"""
+    if f < MOD_MIN:
+        return MOD_MIN
+    if f > MOD_MAX:
+        return MOD_MAX
+    return float(f)
+
+
+def _mod_scale(sx: float, sy: float, mods: dict) -> tuple[float, float]:
+    """把「嘴大小 / 嘴高」两个通道并进嘴巴缩放。
+
+    和立绘缩放走同一套口径：
+
+    · 连续因子，不量化。原来的 round(f / 0.02) 会把 1900 多种连续取值压成
+      30 来个台阶 —— 嘴巴按台阶跳、立绘连续变，逐帧节奏对不上，
+      看起来就是「嘴巴的幅度和整体弹跳总差一点」；
+    · 夹紧区间同为 MOD_MIN~MOD_MAX（原来是 0.25~3.0 / 0.2~3.0），
+      同一参数、同一幅度下嘴巴和立绘能放大到的倍数才一致。
+
+    嘴巴本身已经继承了立绘的 sx/sy（呼吸、弹跳挤压、整体缩放、陀螺转、
+    关键帧、音频响应都在里面），这里只再叠「嘴专属」的两个通道。
+    """
+    fx = float(mods.get("mouth", 1.0) or 1.0)
+    fy = float(mods.get("mouth_h", 1.0) or 1.0)
+    if fx != 1.0:
+        sx = sx * _clamp_mod(fx)
+    if fy != 1.0:
+        sy = sy * _clamp_mod(fy)
+    return sx, sy
+
 
 def _param_smoothed(timeline, name: str, t: float, smooth: float):
     """取参数值，按 smooth 做三点平均（避免逐音符硬切）。"""
@@ -289,7 +326,7 @@ def _modulations(cfg: dict, timeline, t: float) -> dict[str, float]:
         if v is None:
             continue
         f = 1.0 + gain * (float(v) - 0.5) * 2.0
-        f = max(0.05, min(4.0, f))
+        f = _clamp_mod(f)
         out[tgt] = out.get(tgt, 1.0) * f
     return out
 
@@ -960,15 +997,9 @@ def plan_frame(
                 msy *= _pv
             except (TypeError, ValueError):
                 pass
-        # 参数映射：嘴大小 / 嘴高（量化到 0.02，避免每帧产生新的缩放缓存）
-        _mf = mods.get("mouth", 1.0)
-        if _mf != 1.0:
-            _mf = max(0.25, min(3.0, round(_mf / 0.02) * 0.02))
-            msx *= _mf
-            msy *= _mf
-        _mh = mods.get("mouth_h", 1.0)
-        if _mh != 1.0:
-            msy *= max(0.2, min(3.0, round(_mh / 0.02) * 0.02))
+        # 参数映射：嘴大小 / 嘴高
+        # 与立绘缩放共用同一套口径（连续因子、同一夹紧区间），见 _mod_scale()
+        msx, msy = _mod_scale(msx, msy, mods)
         _drag = mouth_cfg.get("_drag")
         if _drag:      # 拖动调位置期间：直接跟鼠标，不做动作变换
             mx, my = float(_drag[0]), float(_drag[1])
