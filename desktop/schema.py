@@ -1,166 +1,133 @@
-"""参数 schema：前端按这张表生成全部控件。
-
-新增参数时只改这里（标签/单位/默认值/范围/说明），
-apply_advanced 仍然按老键名读取，保证渲染行为不变。
-"""
-
-# type: num / bool / select / text
-# unit: 单位后缀（仅显示）；hint: 一行说明；span: 占几列（1/2）
+"""参数面板：逐条对齐原版 gui.py 的高级参数区（分组、顺序、文案、单位、提示）。"""
 
 
-def P(key, label, typ="num", default="", unit="", lo=None, hi=None,
-      hint="", options=None, step=None, span=1):
-    return {"key": key, "label": label, "type": typ, "default": default,
-            "unit": unit, "min": lo, "max": hi, "hint": hint,
-            "options": options or [], "step": step, "span": span}
+def _f(key, label, w=6):
+    return {"key": key, "label": label, "w": w}
+
+
+def _check(key, label):
+    return {"t": "check", "key": key, "label": label}
+
+
+def _row(*fields):
+    return {"t": "row", "fields": list(fields)}
+
+
+def _note(text):
+    return {"t": "note", "text": text}
+
+
+def _select(key, label, options, w=10):
+    return {"t": "select", "key": key, "label": label, "options": options, "w": w}
 
 
 GROUPS = [
-    {
-        "id": "breath", "title": "呼吸", "icon": "◡",
-        "note": "轻微缩放，默认只在长停顿里出现（说话时让位给弹跳）。",
-        "items": [
-            P("breath_enabled", "启用呼吸", "bool", True, span=2),
-            P("breath", "呼吸幅度", "num", "0.006", lo=0, hi=0.05, step=0.001,
-              hint="0.006 ≈ 0.6% 缩放"),
-            P("breath_period", "周期 秒", "num", "3.2", "s", 0.5, 20, step=0.1),
-            P("breath_min_gap", "最短停顿 秒", "num", "1.0", "s", 0, 30, step=0.05,
-              hint="停顿短于这个值就不呼吸"),
-            P("breath_ground", "双脚固定", "bool", True, span=2),
-        ],
-    },
-    {
-        "id": "bounce", "title": "说话弹跳", "icon": "↕",
-        "note": "发音时 Q 弹。幅度只决定抬升，挤压才是看得到的形变。",
-        "items": [
-            P("bounce_enabled", "启用弹跳", "bool", True, span=2),
-            P("bounce_mode", "弹跳模式", "select", "有音符时弹跳",
-              options=[["有音符时弹跳", "有音符时弹跳"], ["持续弹跳", "持续弹跳"]], span=2),
-            P("bounce_amp", "幅度 像素", "num", "6", "px", 0, 2000, step=1),
-            P("bounce_freq", "频率 Hz", "num", "1.25", "Hz", 0.1, 120, step=0.05,
-              hint="约等于每秒弹几下"),
-            P("bounce_decay", "长句收敛", "num", "0.01", lo=0, hi=200, step=0.01,
-              hint="0 = 整个长句一直弹"),
-            P("bounce_squash", "纵向挤压", "num", "0.02", lo=-2, hi=2, step=0.002),
-            P("bounce_squash_h", "横向挤压", "num", "0.016", lo=-2, hi=2, step=0.002,
-              hint="0 = 横向不动；负值 = 同相"),
-            P("bounce_lead", "预弹提前 秒", "num", "0.06", "s", 0, 2, step=0.01),
-            P("bounce_release", "余振 秒", "num", "0.25", "s", 0, 10, step=0.01),
-            P("bounce_bridge", "连贯间隙 秒", "num", "0.4", "s", 0, 10, step=0.05),
-            P("bounce_attack", "渐入 秒", "num", "0.05", "s", 0.005, 2, step=0.005),
-            P("bounce_ground", "双脚固定（转拉伸）", "bool", True, span=2),
-        ],
-    },
-    {
-        "id": "spin", "title": "陀螺转", "icon": "⟳",
-        "note": "绕垂直轴持续旋转，转到背面自动镜像。",
-        "items": [
-            P("spin_enabled", "启用陀螺转", "bool", False, span=2),
-            P("spin_period", "周期 秒", "num", "3.0", "s", 0.01, 1000, step=0.1,
-              hint="越小转得越快"),
-        ],
-    },
-    {
-        "id": "keyframe", "title": "双关键帧", "icon": "◆",
-        "note": "在预览上拖立绘摆两个姿态，渲染时来回补间。",
-        "items": [
-            P("kf_enabled", "启用关键帧", "bool", False, span=2),
-            P("kf_ease", "缓动", "select", "ease_in_out",
-              options=[["linear", "linear"], ["ease_in_out", "ease_in_out"],
-                       ["ease_out", "ease_out"]]),
-            P("kf_period", "周期 秒", "num", "2.0", "s", 0.5, 10, step=0.1),
-            P("kf_amp", "幅度 %", "num", "100", "%", 0, 200, step=1),
-        ],
-    },
-    {
-        "id": "pulse", "title": "音频响应", "icon": "♫",
-        "note": "音量越大目标动画越强，需要选了音频文件。",
-        "items": [
-            P("pulse_enabled", "启用音频响应", "bool", False, span=2),
-            P("pulse_target", "驱动目标", "select", "弹跳幅度",
-              options=[["弹跳幅度", "弹跳幅度"], ["旋转速度", "旋转速度"],
-                       ["整体缩放", "整体缩放"]]),
-            P("pulse_gain", "增益 %", "num", "100", "%", 0, 300, step=1),
-            P("pulse_smooth", "平滑窗 ms", "num", "150", "ms", 50, 500, step=10),
-        ],
-    },
-    {
-        "id": "timing", "title": "口型时序", "icon": "⏱",
-        "note": "把口型卡在音头/音尾的位置上，错位时先调这里。",
-        "items": [
-            P("cons_lead", "声母短帧 秒", "num", "0.07", "s", 0, 0.5, step=0.005),
-            P("glide_lead", "滑音短帧 秒", "num", "0.09", "s", 0, 0.5, step=0.005),
-            P("coda_close", "韵尾收口 秒", "num", "0.10", "s", 0, 0.5, step=0.005),
-            P("gap_thresh", "间隙闭口 秒", "num", "0.06", "s", 0, 1, step=0.005),
-            P("min_seg", "最短片段 秒", "num", "0.025", "s", 0, 0.2, step=0.005),
-            P("time_offset", "整体偏移 秒", "num", "0", "s", -600, 600, step=0.01,
-              hint="负 = 口型提前"),
-            P("time_scale", "速度倍率 %", "num", "100", "%", 25, 400, step=1),
-            P("vowel_variant", "同元音变化", "bool", False, span=2,
-              hint="长音/相同元音连读时换 a2 这类变体图"),
-            P("variant_min_dur", "长音阈值 秒", "num", "0.8", "s", 0.2, 5, step=0.05),
-            P("variant_switch_at", "切换位置 %", "num", "60", "%", 20, 90, step=1),
-        ],
-    },
-    {
-        "id": "blink", "title": "眨眼", "icon": "◉",
-        "note": "有闭眼整图时用整图切换，没有时才贴眼睛。",
-        "items": [
-            P("blink_min", "最小间隔 秒", "num", "2.0", "s", 0.1, 30, step=0.1),
-            P("blink_max", "最大间隔 秒", "num", "4.6", "s", 0.1, 60, step=0.1),
-            P("blink_dur", "眨眼时长 秒", "num", "0.12", "s", 0.02, 1, step=0.01),
-            P("blink_random", "随机节奏", "bool", True, span=2,
-              hint="关 = 固定取中间值"),
-        ],
-    },
-    {
-        "id": "screen", "title": "画面与输出", "icon": "▣",
-        "note": "画布尺寸跟随立绘原图，最大边 2560。",
-        "items": [
-            P("fps", "帧率", "num", "30", "fps", 1, 120, step=1),
-            P("char_scale", "立绘缩放", "num", "0.9", lo=0.05, hi=5, step=0.01),
-            P("char_dx", "水平偏移 像素", "num", "0", "px", -5000, 5000, step=1),
-            P("char_dy", "垂直偏移 像素", "num", "0", "px", -5000, 5000, step=1),
-            P("tail", "结尾留白 秒", "num", "0.3", "s", 0, 10, step=0.05),
-            P("bg_style", "背景", "select", "深色",
-              options=[["深色", "深色"], ["浅色", "浅色"], ["透明", "透明"]], span=2),
-            P("language", "歌词语言", "select", "auto",
-              options=[["auto", "自动"], ["zh", "中文"], ["ja", "日文"],
-                       ["en", "英文"]]),
-            P("render_quality", "渲染质量", "select", "标准（快，推荐）",
-              options=[["标准（快，推荐）", "标准（快）"],
-                       ["高质量（慢 3 倍以上）", "高质量（慢）"]], span=2),
-            P("gpu", "GPU 渲染（实验，失败自动回退）", "bool", False, span=2),
-            P("ask_overwrite", "输出已存在时先询问（关=自动改名）", "bool", True, span=2),
-        ],
-    },
-    {
-        "id": "mod", "title": "参数映射", "icon": "⇄",
-        "note": "把工程里的响度/力度/开口度/张力/气声映射到动画通道。",
-        "items": [
-            P("mod_enabled", "启用参数映射", "bool", True, span=2),
-            P("mod_smooth", "平滑 秒", "num", "0.06", "s", 0, 0.5, step=0.01),
-        ],
-    },
+    {"title": "动画 · 呼吸", "icon": "◡", "lines": [
+        _check("breath_enabled", "启用呼吸（轻微缩放）"),
+        _check("breath_ground", "呼吸时双脚固定（脚不动）"),
+        _row(_f("breath", "呼吸缩放幅度"), _f("breath_period", "呼吸周期(秒)"),
+             _f("breath_min_gap", "呼吸最短停顿(秒)")),
+        {"t": "suggest", "kind": "breath_min_gap"},
+    ]},
+    {"title": "动画 · 说话弹跳", "icon": "↕", "lines": [
+        _check("bounce_enabled", "启用说话弹跳（发音时立绘 Q 弹）"),
+        {"t": "inline", "parts": [
+            {"t": "label", "text": "模式："},
+            _select("bounce_mode", "", [["有音符时弹跳", "有音符时弹跳"],
+                                        ["持续弹跳", "持续弹跳"]], 10),
+            _check("bounce_ground", "弹跳时双脚固定（转为拉伸）"),
+        ]},
+        _row(_f("bounce_amp", "弹跳幅度(像素)"), _f("bounce_freq", "弹跳频率(Hz)"),
+             _f("bounce_decay", "长句收敛(0=全程弹)")),
+        _row(_f("bounce_squash", "纵向挤压幅度"),
+             _f("bounce_squash_h", "横向挤压幅度(0=不动,负值同相)")),
+        _row(_f("bounce_lead", "预弹跳提前量(秒)"), _f("bounce_release", "弹跳余振(秒)")),
+        _row(_f("bounce_bridge", "弹跳连贯间隙(秒)"), _f("bounce_attack", "弹跳渐入(秒)")),
+        {"t": "suggest", "kind": "bounce_freq"},
+    ]},
+    {"title": "动画 · 陀螺转", "icon": "⟳", "lines": [
+        _check("spin_enabled", "启用陀螺转（绕垂直轴持续旋转，背面自动镜像）"),
+        _row(_f("spin_period", "陀螺转周期(秒)")),
+    ]},
+    {"title": "动画 · 双关键帧", "icon": "◆", "lines": [
+        _check("kf_enabled", "启用双关键帧动画（在右侧预览画面上拖立绘调姿态）"),
+        {"t": "inline", "parts": [
+            {"t": "label", "text": "缓动："},
+            _select("kf_ease", "", [["linear", "linear"], ["ease_in_out", "ease_in_out"],
+                                    ["ease_out", "ease_out"]], 11),
+            {"t": "kf"},
+        ]},
+        _row(_f("kf_period", "关键帧周期(秒)"), _f("kf_amp", "关键帧幅度(%)")),
+    ]},
+    {"title": "动画 · 音频响应", "icon": "♫", "lines": [
+        _check("pulse_enabled", "启用音频响应（音量越大，目标动画越强；需选音频文件）"),
+        {"t": "inline", "parts": [
+            {"t": "label", "text": "驱动目标："},
+            _select("pulse_target", "", [["弹跳幅度", "弹跳幅度"], ["旋转速度", "旋转速度"],
+                                         ["整体缩放", "整体缩放"]], 10),
+        ]},
+        _row(_f("pulse_gain", "音频响应增益(%)"), _f("pulse_smooth", "平滑窗(毫秒)")),
+    ]},
+    {"title": "口型时序区", "icon": "⏱", "lines": [
+        _row(_f("cons_lead", "声母短帧(秒)"), _f("glide_lead", "滑音短帧(秒)"),
+             _f("coda_close", "韵尾收口(秒)"), _f("gap_thresh", "间隙闭口阈值(秒)")),
+        _row(_f("min_seg", "最短口型片段(秒)"), _f("time_offset", "整体偏移(秒，负=提前)"),
+             _f("time_scale", "速度倍率(%)")),
+        _check("vowel_variant", "同元音变化（长音、相同元音连读时自动换口型）"),
+        _row(_f("variant_min_dur", "长音阈值(秒)", 5), _f("variant_switch_at", "切换位置(%)", 4)),
+        {"t": "variant_hint"},
+    ]},
+    {"title": "参数映射区（工程参数 → 动画）", "icon": "⇄", "lines": [
+        _check("mod_enabled", "启用参数映射"),
+        {"t": "modmap"},
+        _row(_f("mod_smooth", "平滑(秒)", 5)),
+        _note("把工程里的响度 / 张力 / 气声 / 口型开合等参数，按幅度映射到"
+              "嘴大小、弹跳、整体缩放、呼吸、旋转速度。"),
+    ]},
+    {"title": "眨眼设置区", "icon": "◉", "lines": [
+        _row(_f("blink_min", "眨眼最小间隔(秒)"), _f("blink_max", "眨眼最大间隔(秒)"),
+             _f("blink_dur", "眨眼时长(秒)")),
+        _check("blink_random", "随机眨眼（开=每次渲染节奏都不同；"
+                               "关=按固定间隔，取最小/最大间隔的中间值）"),
+    ]},
+    {"title": "渲染高级区", "icon": "▣", "lines": [
+        _row(_f("fps", "帧率 fps"), _f("mouth_scale", "口型缩放"),
+             _f("char_scale", "立绘缩放"), _f("tail", "结尾留白(秒)")),
+        _row(_f("char_dx", "立绘水平偏移(px)"), _f("char_dy", "立绘垂直偏移(px)")),
+        {"t": "inline", "parts": [
+            {"t": "label", "text": "歌词语言："},
+            _select("language", "", [["auto", "auto"], ["zh", "zh"], ["ja", "ja"],
+                                     ["en", "en"]], 7),
+            {"t": "label", "text": "输出格式："},
+            {"t": "format"},
+            {"t": "label", "text": "背景："},
+            _select("bg_style", "", [["深色", "深色"], ["浅色", "浅色"], ["透明", "透明"]], 6),
+            {"t": "label", "text": "渲染质量："},
+            _select("render_quality", "", [["标准（快，推荐）", "标准（快，推荐）"],
+                                           ["高质量（慢 3 倍以上）", "高质量（慢 3 倍以上）"]], 18),
+        ]},
+        _check("gpu", "GPU 渲染（实验性，仅 MP4；失败自动回退 CPU）"),
+        _check("ask_overwrite", "输出文件已存在时先询问（关=自动改名，不覆盖）"),
+    ]},
 ]
-
-
-def all_items():
-    out = []
-    for g in GROUPS:
-        for it in g["items"]:
-            out.append(it)
-    return out
 
 
 def defaults() -> dict:
     d = {}
-    for it in all_items():
-        d[it["key"]] = it["default"]
-    # 不在界面上的兼容键（渲染层仍会读）
+    for g in GROUPS:
+        for ln in g["lines"]:
+            if ln["t"] in ("check", "select"):
+                d[ln["key"]] = False if ln["t"] == "check" else ""
+            elif ln["t"] == "row":
+                for f in ln["fields"]:
+                    d[f["key"]] = ""
+            elif ln["t"] == "inline":
+                for pt in ln["parts"]:
+                    if pt.get("t") == "select":
+                        d[pt["key"]] = ""
     d.update({"dyn_enabled": True, "dyn_mouth": "0.35", "dyn_bounce": "0.5",
               "dyn_smooth": "0.06", "mouth_scales": "{}",
               "mod_links": '[{"src": "velocity", "target": "mouth", "gain": 0.35}, '
                            '{"src": "velocity", "target": "bounce", "gain": 0.5}]',
-              "heat_enabled": False})
+              "heat_enabled": False, "mouth_mirror": False})
     return d

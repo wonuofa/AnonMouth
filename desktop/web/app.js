@@ -13,7 +13,7 @@ const el = (tag, cls, text) => {
 const S = {
   schema: [], spec: {}, adv: {}, meta: null,
   shapes: [], mode: 'overlay', hold: false, undo: [], redo: [],
-  mouthSel: false,
+  mouthSel: false, collapsed: false, formats: [],
   mouthBox: { rect: null, canvas: null, k: 1 },
   t: 0, duration: 0, fps: 30, playing: false, loop: false,
   frameBusy: false, frameW: 900, lastFrameT: -1,
@@ -142,78 +142,173 @@ function renderParams() {
   box.innerHTML = '';
   S.schema.forEach((g, gi) => {
     const d = el('details', 'group');
-    if (gi < 2) d.open = true;
+    d.open = !S.collapsed;
     const sum = el('summary');
-    sum.append(el('span', 'icon', g.icon || '•'), el('span', '', g.title),
+    sum.append(el('span', 'icon', g.icon || '•'), el('span', null, g.title),
                el('span', 'chev', '❯'));
     d.appendChild(sum);
-
     const body = el('div', 'body');
-    if (g.note) body.appendChild(el('div', 'note', g.note));
+    body.style.display = 'block';
 
-    for (const it of g.items) {
-      if (it.type === 'bool') {
-        const f = el('div', 'field' + (it.span === 2 ? ' span2' : ''));
-        const lab = el('label');
-        const sw = el('button', 'clay-switch');
-        const sync = () => sw.setAttribute('aria-checked',
-          String(!!S.adv[it.key]));
-        sync();
-        sw.onclick = () => {
-          S.adv[it.key] = sw.getAttribute('aria-checked') !== 'true';
-          sync();
-          scheduleApply();
+    for (const ln of (g.lines || [])) {
+      if (ln.t === 'check') {
+        const row = el('label', 'ck-row');
+        const sw = el('button', 'clay-switch tiny');
+        sw.setAttribute('aria-checked', String(!!S.adv[ln.key]));
+        sw.onclick = (e) => {
+          e.preventDefault();
+          S.adv[ln.key] = sw.getAttribute('aria-checked') !== 'true';
+          sw.setAttribute('aria-checked', String(!!S.adv[ln.key]));
+          scheduleApply(ln.key.endsWith('_enabled'));
         };
-        lab.append(sw, el('span', '', it.label));
-        f.appendChild(lab);
-        if (it.hint) f.appendChild(el('div', 'hint', it.hint));
-        body.appendChild(f);
-        continue;
-      }
-
-      const f = el('div', 'field' + (it.span === 2 ? ' span2' : ''));
-      const lab = el('label');
-      lab.append(el('span', '', it.label));
-      if (it.unit) lab.append(el('span', 'unit', it.unit));
-
-      let input;
-      if (it.type === 'select') {
-        input = el('select', 'clay-input');
-        for (const [val, text] of (it.options || [])) {
-          const o = el('option', null, text);
-          o.value = val;
-          input.appendChild(o);
-        }
-        input.value = S.adv[it.key] ?? it.default;
-        input.dataset.key = it.key;
-        input.onchange = () => {
-          S.adv[it.key] = input.value;
-          if (it.key === 'mode') {
-            S.spec.mode = input.value;
-            renderAssets();
+        row.append(sw, el('span', null, ln.label));
+        body.appendChild(row);
+      } else if (ln.t === 'row') {
+        const r = el('div', 'prow');
+        ln.fields.forEach((f) => r.appendChild(paramField(f.key, f.label, f.w)));
+        body.appendChild(r);
+      } else if (ln.t === 'inline') {
+        const r = el('div', 'prow');
+        for (const pt of ln.parts) {
+          if (pt.t === 'label') r.appendChild(el('span', 'plab', pt.text));
+          else if (pt.t === 'select') r.appendChild(paramSelect(pt.key, pt.options, pt.w));
+          else if (pt.t === 'check') {
+            const lab = el('label', 'ck-row inline');
+            const sw = el('button', 'clay-switch tiny');
+            sw.setAttribute('aria-checked', String(!!S.adv[pt.key]));
+            sw.onclick = (e) => {
+              e.preventDefault();
+              S.adv[pt.key] = sw.getAttribute('aria-checked') !== 'true';
+              sw.setAttribute('aria-checked', String(!!S.adv[pt.key]));
+              scheduleApply();
+            };
+            lab.append(sw, el('span', null, pt.label));
+            r.appendChild(lab);
+          } else if (pt.t === 'kf') {
+            ['a', 'b'].forEach((k) => {
+              const b = el('button', 'clay-btn ghost small',
+                           k === 'a' ? '设为A关键帧' : '设为B关键帧');
+              b.onclick = () => setKfPose(k);
+              r.appendChild(b);
+            });
+            const c = el('button', 'clay-btn ghost small', '清除关键帧');
+            c.onclick = clearKfPose;
+            r.appendChild(c);
+          } else if (pt.t === 'format') {
+            r.appendChild(formatSelect());
           }
-          scheduleApply(true);
-        };
-      } else {
-        input = el('input', 'clay-input');
-        input.type = 'text';
-        input.inputMode = 'decimal';
-        input.value = S.adv[it.key] ?? it.default;
-        input.dataset.key = it.key;
-        input.onchange = () => {
-          S.adv[it.key] = input.value;
-          scheduleApply(it.key === 'fps' || it.key === 'language' ||
-                        it.key === 'render_quality' || it.key === 'time_scale');
-        };
+        }
+        body.appendChild(r);
+      } else if (ln.t === 'note') {
+        body.appendChild(el('div', 'note', ln.text));
+      } else if (ln.t === 'suggest') {
+        const box2 = el('div', 'suggest');
+        box2.dataset.kind = ln.kind;
+        body.appendChild(box2);
+      } else if (ln.t === 'variant_hint') {
+        body.appendChild(el('div', 'note', S.variantHint || ''));
+      } else if (ln.t === 'modmap') {
+        const r = el('div', 'prow');
+        const sum2 = el('div', 'mod-sum', S.modSummary || '未设置');
+        const btn = el('button', 'clay-btn ghost small', '参数映射...');
+        btn.onclick = openModMap;
+        r.append(sum2, btn);
+        body.appendChild(r);
       }
-      lab.appendChild(input);
-      f.appendChild(lab);
-      if (it.hint) f.appendChild(el('div', 'hint', it.hint));
-      body.appendChild(f);
     }
     d.appendChild(body);
     box.appendChild(d);
   });
+  refreshSuggestions();
+}
+
+function paramField(key, label, w = 6) {
+  const cell = el('div', 'pcell');
+  cell.appendChild(el('span', 'plab', label));
+  const inp = el('input', 'clay-input pin');
+  inp.type = 'text';
+  inp.dataset.key = key;
+  inp.style.width = (w * 9 + 12) + 'px';
+  inp.value = S.adv[key] ?? '';
+  inp.onchange = () => { S.adv[key] = inp.value; scheduleApply(); };
+  cell.appendChild(inp);
+  return cell;
+}
+
+function paramSelect(key, options, w = 10) {
+  const sel = el('select', 'clay-input psel');
+  sel.dataset.key = key;
+  sel.style.width = (w * 9 + 24) + 'px';
+  for (const [v, t] of options) {
+    const o = el('option', null, t); o.value = v; sel.appendChild(o);
+  }
+  sel.value = S.adv[key] ?? (options[0] || ['', ''])[0];
+  sel.onchange = () => { S.adv[key] = sel.value; scheduleApply(key === 'language' || key === 'fps'); };
+  return sel;
+}
+
+function formatSelect() {
+  const sel = el('select', 'clay-input psel');
+  sel.id = 'fmt2';
+  sel.style.width = '230px';
+  (S.formats || []).forEach((f) => {
+    const o = el('option', null, f); o.value = f; sel.appendChild(o);
+  });
+  sel.value = S.format || '';
+  sel.onchange = async () => {
+    S.format = sel.value;
+    const r = await api('set_output', { path: '' });
+    $('#out-path').textContent = r.output;
+    await api('save_settings');
+  };
+  return sel;
+}
+
+async function refreshSuggestions() {
+  const boxes = document.querySelectorAll('.suggest');
+  if (!boxes.length) return;
+  let sug = { ok: false };
+  try { sug = await api('suggest'); } catch (e) { return; }
+  S.sugg = sug;
+  boxes.forEach((b) => {
+    const kind = b.dataset.kind;
+    if (kind === 'breath_min_gap') {
+      const v = sug.breath_min_gap;
+      if (v == null) { b.textContent = ''; return; }
+      b.textContent = `呼吸最短停顿：按这首歌的间隙分布，建议 ${v}s（点这里应用）`;
+      b.onclick = () => applySuggestion('breath_min_gap', v);
+    } else if (kind === 'bounce_freq') {
+      const v = sug.bounce_freq;
+      if (!v) { b.textContent = ''; return; }
+      b.textContent = `弹跳频率：这首歌 ${Math.round(sug.bpm)} BPM，建议 ${v}Hz（点这里应用）`;
+      b.onclick = () => applySuggestion('bounce_freq', v);
+    }
+  });
+}
+
+function applySuggestion(key, v) {
+  S.adv[key] = String(v);
+  const inp = document.querySelector(`[data-key="${key}"]`);
+  if (inp) inp.value = String(v);
+  scheduleApply(true);
+  log(`已套用建议值：${key} = ${v}`);
+}
+
+function setKfPose(which) {
+  S.kfPose = S.kfPose || { a: null, b: null };
+  S.kfPose[which] = [Number(S.adv.char_dx) || 0, Number(S.adv.char_dy) || 0,
+                     Number(S.adv.char_scale) || 0.9, Number(S.adv.char_scale) || 0.9];
+  S.adv[`kf_${which}`] = JSON.stringify(S.kfPose[which]);
+  log(`已把当前立绘姿态设为 ${which.toUpperCase()} 关键帧`);
+  scheduleApply(true);
+}
+
+function clearKfPose() {
+  S.kfPose = { a: null, b: null };
+  S.adv.kf_a = '';
+  S.adv.kf_b = '';
+  log('已清除关键帧姿态');
+  scheduleApply(true);
 }
 
 function scheduleApply(immediate = false) {
@@ -761,6 +856,8 @@ function fillPresets(names) {
 async function boot() {
   const b = await api('boot');
   S.schema = b.schema || [];
+  S.formats = b.formats || [];
+  S.format = b.format || '';
   S.bootModLinks = b.mod_links || [];
   S.spec = b.spec || {};
   S.adv = b.advanced || {};
