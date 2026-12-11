@@ -60,6 +60,11 @@
         </h2>
         <div class="screen" id="screen">
           <div class="placeholder">选好立绘、口型和乐谱后，这里自动加载预览</div>
+          <div class="mbox hidden" id="mbox">
+            <span class="mh nw" data-h="nw"></span><span class="mh ne" data-h="ne"></span>
+            <span class="mh sw" data-h="sw"></span><span class="mh se" data-h="se"></span>
+            <span class="mrot" id="mrot"></span>
+          </div>
         </div>
         <div class="info-row" id="info-row"></div>
         <div class="modbar" id="modbar"></div>
@@ -78,6 +83,23 @@
         </div>
       </div>
 
+      <div class="card cover-card">
+        <h2><span class="dot" style="background:var(--lemon)"></span>口型覆盖
+          <span class="hint" id="cover-hint" style="margin-left:auto">改完点「开始生成」即生效</span>
+        </h2>
+        <div class="shape-row" id="shape-btns"></div>
+        <div class="transport">
+          <button class="clay-switch hold" id="hold" aria-checked="false"></button>
+          <span class="hint" style="margin-right:12px">保持到下一次口型变化</span>
+          <button class="clay-btn ghost small" id="ov-auto">恢复自动</button>
+          <button class="clay-btn ghost small" id="ov-prev">◀ 上一覆盖</button>
+          <button class="clay-btn ghost small" id="ov-next">下一覆盖 ▶</button>
+          <button class="clay-btn ghost small" id="ov-clear">清空</button>
+          <button class="clay-btn ghost small" id="undo">撤销</button>
+          <button class="clay-btn ghost small" id="redo">重做</button>
+        </div>
+      </div>
+
     </section>
   </main>
 
@@ -87,6 +109,8 @@
       <div class="out-path" id="out-path">—</div>
       <select class="clay-input" id="format" style="width:280px;flex:0 0 auto"></select>
       <button class="clay-btn ghost small" id="save-as">另存为…</button>
+      <button class="clay-btn ghost small" id="proj-save">保存工程</button>
+      <button class="clay-btn ghost small" id="proj-open">打开工程</button>
     </div>
     <div class="progress"><i id="bar"></i></div>
     <div class="dock-row">

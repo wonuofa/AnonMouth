@@ -31,6 +31,8 @@ STATE: dict = {
 PREVIEW: dict = {"cfg": None, "assets": None, "width": 0}
 BUILT: dict = {"cfg": None, "timeline": None, "syllables": None,
                "duration": 0.0, "assets": None, "signature": None}
+BASE: dict = {"sig": None, "cfg": None, "syllables": None,
+              "base": None, "duration": 0.0}
 JOB: dict = {"running": False, "lines": [], "progress": 0.0, "error": "",
              "cancel": None, "output": ""}
 DIALOG: "DialogBridge | None" = None
@@ -59,6 +61,7 @@ def load_settings():
     STATE["format"] = data.get("format") or "MP4 视频 (.mp4)"
     STATE["keyframe"] = data.get("keyframe") or {"a": None, "b": None}
     STATE["overrides"] = data.get("overrides") or []
+    STATE["anchor"] = data.get("anchor") or None
 
 
 def save_settings():
@@ -70,6 +73,7 @@ def save_settings():
         "spec": STATE["spec"],
         "keyframe": STATE["keyframe"],
         "overrides": STATE["overrides"],
+        "anchor": STATE["anchor"],
     }
     try:
         SETTINGS.write_text(json.dumps(data, ensure_ascii=False, indent=2),
@@ -100,13 +104,14 @@ def pick(kind: str):
         "subtitle": (("字幕 / 歌词", "*.srt *.vtt *.lrc"),),
         "output": (("输出文件", "*.mp4 *.mov *.webm *.gif"),),
         "project": (("工程文件", "*.json"),),
+        "project_save": (("工程文件", "*.json"),),
         "preset": (("预设文件", "*.json"),),
     }
     types = pairs.get(kind, (("所有文件", "*.*"),))
     if kind == "folder":
         path = DIALOG.ask(lambda: filedialog.askdirectory(title="选择项目文件夹"))
     else:
-        save = kind == "output"
+        save = kind in ("output", "project_save")
         path = DIALOG.ask(lambda: (filedialog.asksaveasfilename if save
                                    else filedialog.askopenfilename)(
             title="选择文件", filetypes=list(types)))
@@ -174,37 +179,53 @@ def _signature():
                       ensure_ascii=False)
 
 
-def _invalidate():
+def _invalidate(full: bool = True):
+    """默认整条链路重来（换素材/参数）；帧覆盖、锚点变化不走这里。"""
     BUILT.update(cfg=None, timeline=None, syllables=None, duration=0.0,
                  assets=None, signature=None)
-    PREVIEW.update(cfg=None, assets=None, width=0)
+    if full:
+        BASE["sig"] = None
+        PREVIEW.update(cfg=None, assets=None, width=0)
+
+
+def _base_signature() -> str:
+    """不含帧覆盖的签名：只有素材/参数变了才需要重跑解析。"""
+    d = json.loads(_signature())
+    d.pop("ov", None)
+    return json.dumps(d, sort_keys=True, ensure_ascii=False)
 
 
 def build(force: bool = False):
-    """解析素材 → (cfg, syllables, timeline, duration)。带签名缓存。"""
+    """解析素材 → (cfg, syllables, timeline, duration)。
+
+    分两层缓存：素材/参数没变时只把帧覆盖重新拼进时间轴（毫秒级），
+    点覆盖按钮不会卡一两秒。
+    """
     from gui import prepare_timeline
-    sig = _signature()
-    if not force and BUILT["signature"] == sig and BUILT["timeline"] is not None:
-        return BUILT
-    spec = copy.deepcopy(STATE["spec"])
-    if not spec.get("character"):
-        return {"error": "还没有选立绘"}
-    if not spec.get("mouth"):
-        return {"error": "还没有口型素材"}
-    if not spec.get("midi") and not spec.get("subtitle") and not spec.get("audio"):
-        return {"error": "还没有乐谱 / 字幕"}
-    spec["advanced"] = STATE["advanced"]
-    anchor = STATE["anchor"] or STATE["keyframe"].get("anchor")
-    try:
-        cfg, syl, timeline, duration = prepare_timeline(
-            spec, anchor, STATE["language"])
-    except Exception as exc:
-        BUILT.update(signature=None)
-        return {"error": f"{type(exc).__name__}: {exc}"}
-    timeline = _apply_overrides(timeline, cfg)
-    BUILT.update(cfg=cfg, timeline=timeline, syllables=syl,
-                 duration=duration, assets=None, signature=sig)
-    PREVIEW.update(cfg=None, assets=None, width=0)
+    base_sig = _base_signature()
+    if force or BASE["sig"] != base_sig or BASE["cfg"] is None:
+        spec = copy.deepcopy(STATE["spec"])
+        if not spec.get("character"):
+            return {"error": "还没有选立绘"}
+        if not spec.get("mouth"):
+            return {"error": "还没有口型素材"}
+        if not spec.get("midi") and not spec.get("subtitle") and not spec.get("audio"):
+            return {"error": "还没有乐谱 / 字幕"}
+        spec["advanced"] = STATE["advanced"]
+        anchor = STATE["anchor"] or STATE["keyframe"].get("anchor")
+        try:
+            cfg, syl, timeline, duration = prepare_timeline(
+                spec, anchor, STATE["language"])
+        except Exception as exc:
+            BASE["sig"] = None
+            return {"error": f"{type(exc).__name__}: {exc}"}
+        BASE.update(sig=base_sig, cfg=cfg, syllables=syl,
+                    base=timeline, duration=duration)
+        PREVIEW.update(cfg=None, assets=None, width=0)
+    cfg = BASE["cfg"]
+    timeline = _apply_overrides(BASE["base"], cfg)
+    BUILT.update(cfg=cfg, timeline=timeline, syllables=BASE["syllables"],
+                 duration=BASE["duration"], signature=_signature())
     return BUILT
 
 
@@ -214,7 +235,10 @@ def _apply_overrides(timeline, cfg):
         return timeline
     try:
         from lipsync.overrides import OverrideTable
-        return OverrideTable.from_json(items).splice(timeline, cfg["fps"])
+        spliced = OverrideTable.from_json(items).splice(timeline, cfg["fps"])
+        # splice 只保留 intervals/levels，参数曲线要手动带回来，否则映射会失效
+        spliced.params = timeline.params
+        return spliced
     except Exception:
         return timeline
 
@@ -242,7 +266,37 @@ def meta():
         "layers": _layer_lines(cfg),
         "params": timeline.param_names,
         "has_audio": bool(STATE["spec"].get("audio")),
+        "shapes": _shape_list(cfg),
+        "image": _image_size(),
+        "anchor": list(STATE["anchor"]) if STATE["anchor"] else None,
+        "mouth": {"scale": cfg["mouth"].get("scale", 0.9),
+                  "rotation": cfg["mouth"].get("rotation", 0.0)},
+        "mode": STATE["spec"].get("mode", "overlay"),
     }
+
+
+def _shape_list(cfg):
+    shapes = (cfg.get("mouth") or {}).get("shapes") or {}
+    order = {"closed": 0, "A": 1, "I": 2, "U": 3, "E": 4, "O": 5}
+    return sorted(shapes, key=lambda k: (order.get(k, 9), k))
+
+
+_IMG_CACHE: dict = {}
+
+
+def _image_size():
+    from PIL import Image
+    path = STATE["spec"].get("character")
+    if path and path in _IMG_CACHE:
+        return _IMG_CACHE[path]
+    if not path:
+        return [0, 0]
+    try:
+        with Image.open(path) as im:
+            _IMG_CACHE[path] = list(im.size)
+            return _IMG_CACHE[path]
+    except Exception:
+        return [0, 0]
 
 
 def _track_line(cfg):
@@ -478,6 +532,160 @@ def save_preset(name: str):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- 帧覆盖
+
+def set_override(t: float, shape: str, hold: bool = False):
+    from lipsync.overrides import OverrideTable
+    table = OverrideTable.from_json(STATE["overrides"])
+    fps = BUILT["cfg"]["fps"] if BUILT.get("cfg") else 30
+    t = round(round(float(t) * fps) / fps, 4)
+    old = table.set(t, shape, bool(hold))
+    STATE["overrides"] = table.to_json()
+    _invalidate(full=False)
+    return {"ok": True, "overrides": STATE["overrides"],
+            "replaced": ({"t": old.t, "shape": old.shape, "hold": old.hold}
+                         if old else None)}
+
+
+def remove_override(t: float):
+    """删掉当前生效的那条覆盖（点覆盖或 hold 区间都算）。"""
+    fps = BUILT["cfg"]["fps"] if BUILT.get("cfg") else 30
+    t = round(round(float(t) * fps) / fps, 4)
+    items = sorted(STATE["overrides"], key=lambda o: o["t"])
+    target = None
+    for ov in items:
+        if ov["t"] > t + 1e-6:
+            continue
+        if ov.get("hold") or abs(ov["t"] - t) <= 0.5 / fps + 1e-6:
+            target = ov            # 后设置的优先
+    if target is None:
+        return {"ok": False, "overrides": STATE["overrides"]}
+    STATE["overrides"] = [o for o in items if o is not target]
+    _invalidate(full=False)
+    return {"ok": True, "overrides": STATE["overrides"],
+            "removed": target}
+
+
+def set_overrides(items: list):
+    """整体替换覆盖表（撤销/重做、打开工程用）。"""
+    from lipsync.overrides import OverrideTable
+    table = OverrideTable.from_json(items or [])
+    STATE["overrides"] = table.to_json()
+    _invalidate(full=False)
+    return {"ok": True, "overrides": STATE["overrides"]}
+
+
+def clear_overrides():
+    STATE["overrides"] = []
+    _invalidate(full=False)
+    return {"ok": True, "overrides": []}
+
+
+# ---------------------------------------------------------------- 工程文件
+
+def save_project(path: str):
+    if not path:
+        return {"ok": False, "error": "没有路径"}
+    data = {"app": "lipsync-clay", "version": 1,
+            "spec": STATE["spec"], "advanced": STATE["advanced"],
+            "language": STATE["language"], "format": STATE["format"],
+            "keyframe": STATE["keyframe"], "overrides": STATE["overrides"]}
+    try:
+        Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                              encoding="utf-8")
+    except Exception as exc:
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    return {"ok": True, "path": path}
+
+
+def open_project(path: str):
+    if not path:
+        return {"ok": False, "error": "没有路径"}
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception as exc:
+        return {"ok": False, "error": f"读不了这个工程：{exc}"}
+    adv = dict(_schema().defaults())
+    adv.update(data.get("advanced") or {})
+    STATE["advanced"] = adv
+    STATE["spec"] = data.get("spec") or STATE["spec"]
+    STATE["language"] = data.get("language") or "auto"
+    STATE["format"] = data.get("format") or STATE["format"]
+    STATE["keyframe"] = data.get("keyframe") or STATE["keyframe"]
+    STATE["overrides"] = data.get("overrides") or []
+    STATE["anchor"] = data.get("anchor") or None
+    STATE["anchor"] = data.get("anchor") or STATE["anchor"]
+    _invalidate()
+    return {"ok": True, "boot": boot()}
+
+
+# ---------------------------------------------------------------- 嘴巴交互
+
+def mouthbox(t: float, w: int = 900):
+    """嘴巴在预览帧里的包围盒（帧像素坐标），给前端画变换框。"""
+    from lipsync.renderer import plan_frame, _blink_windows
+    b = build()
+    if "error" in b:
+        return {"ok": False, "error": b["error"]}
+    cfg, assets = preview_cfg(w)
+    if not cfg:
+        return {"ok": False}
+    blinks = _blink_windows(cfg, b["duration"])
+    _bg, sprites = plan_frame(assets, cfg, b["timeline"], float(t), blinks)
+    mouth = None
+    body = None
+    for key, _img, px, py, sw, sh, *_rest in sprites:
+        if key.startswith("mouth"):
+            mouth = [px, py, sw, sh]
+            break
+        if body is None and (key.startswith("swap") or key in ("char", "character")):
+            body = [px, py, sw, sh]
+    rect, kind = (mouth, "mouth") if mouth else (body, "body")
+    return {"ok": True, "rect": rect, "kind": kind,
+            "canvas": [cfg["canvas"]["width"], cfg["canvas"]["height"]]}
+
+
+def nudge_anchor(dx: float, dy: float):
+    """拖动嘴巴：直接改预览配置，不走重建（够快）。单位=预览帧像素。"""
+    cfg = PREVIEW.get("cfg")
+    if not cfg:
+        cfg, _a = preview_cfg(PREVIEW.get("width") or 900)
+    if not cfg:
+        return {"ok": False, "error": "预览还没准备好"}
+    mouth = cfg["mouth"]
+    mouth["anchor_x"] = float(mouth.get("anchor_x", 0)) + float(dx)
+    mouth["anchor_y"] = float(mouth.get("anchor_y", 0)) + float(dy)
+    scale = float(cfg["canvas"]["width"]) / max(1, _image_size()[0])
+    if STATE["anchor"]:
+        cur = STATE["anchor"]
+    else:   # 还没标定过：从当前预览位置反推，别从 0,0 起算
+        cur = (float(mouth.get("anchor_x", 0)) / max(scale, 1e-6),
+               float(mouth.get("anchor_y", 0)) / max(scale, 1e-6))
+    STATE["anchor"] = [float(cur[0]) + float(dx) / max(scale, 1e-6),
+                       float(cur[1]) + float(dy) / max(scale, 1e-6)]
+    return {"ok": True, "anchor": STATE["anchor"]}
+
+
+def nudge_mouth(scale_mul: float = 1.0, rot_delta: float = 0.0,
+                keep_canvas: bool = True):
+    """滚轮缩放 / 右键旋转：同样只改预览配置。"""
+    cfg = PREVIEW.get("cfg")
+    if not cfg:
+        cfg, _a = preview_cfg(PREVIEW.get("width") or 900)
+    if not cfg:
+        return {"ok": False, "error": "预览还没准备好"}
+    mouth = cfg["mouth"]
+    if scale_mul and scale_mul != 1.0:
+        mouth["scale"] = max(0.05, min(6.0,
+            float(mouth.get("scale", 0.9)) * float(scale_mul)))
+    if rot_delta:
+        mouth["rotation"] = (float(mouth.get("rotation", 0)) + float(rot_delta))
+    STATE["advanced"]["mouth_scale"] = f"{float(mouth.get('scale', 0.9)):.3f}"
+    STATE["advanced"]["mouth_rotation"] = f"{float(mouth.get('rotation', 0)):.2f}"
+    return {"ok": True, "scale": mouth.get("scale"),
+            "rotation": mouth.get("rotation")}
+
+
 # ---------------------------------------------------------------- 汇总
 
 def boot():
@@ -505,7 +713,12 @@ def call(fn: str, args: dict | None = None):
              "start": start, "cancel": cancel, "poll": poll,
              "open_output": open_output, "set_output": set_output,
              "presets": presets, "apply_preset": apply_preset,
-             "save_preset": save_preset, "save_settings": save_settings}
+             "save_preset": save_preset, "save_settings": save_settings,
+             "set_override": set_override, "set_overrides": set_overrides,
+             "remove_override": remove_override,
+             "clear_overrides": clear_overrides, "save_project": save_project,
+             "open_project": open_project, "mouthbox": mouthbox,
+             "nudge_anchor": nudge_anchor, "nudge_mouth": nudge_mouth}
     fn_ = table.get(fn)
     if not fn_:
         return {"ok": False, "error": f"未知接口 {fn}"}

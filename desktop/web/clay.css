@@ -267,13 +267,15 @@ select.clay-input { appearance: none; cursor: pointer;
   flex: 1 1 auto; }
 .screen {
   position: relative; border-radius: 24px; overflow: hidden;
-  background: #1b1b1f; box-shadow: var(--shadow-inset);
+  background: #0f0f12; box-shadow: var(--shadow-inset);
   display: flex; align-items: center; justify-content: center;
   flex: 1 1 auto; min-height: 240px;
 }
 .screen img {
-  display: block; max-width: 100%; max-height: 100%;
-  width: auto; height: auto;
+  display: block; width: auto; height: auto;
+  max-width: 100%; max-height: 100%;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 10px 30px rgba(0, 0, 0, .45);
 }
 .screen .placeholder { color: #b6a9b2; font-size: 14px; padding: 40px; text-align: center; }
 
@@ -387,3 +389,32 @@ select.clay-input { appearance: none; cursor: pointer;
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: .01ms !important; }
 }
+
+
+/* ---------------- 嘴巴变换框 ---------------- */
+.mbox {
+  position: absolute; box-sizing: border-box;
+  border: 2px dashed rgba(255, 255, 255, .8);
+  border-radius: 12px; cursor: move;
+  background: rgba(248, 180, 217, .10);
+  touch-action: none;
+}
+.mbox.hidden { display: none; }
+.mbox .mh {
+  position: absolute; width: 13px; height: 13px; border-radius: 4px;
+  background: #fff; border: 2px solid var(--clay-pink);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, .35);
+}
+.mbox .mh.nw { left: -7px; top: -7px; cursor: nwse-resize; }
+.mbox .mh.ne { right: -7px; top: -7px; cursor: nesw-resize; }
+.mbox .mh.sw { left: -7px; bottom: -7px; cursor: nesw-resize; }
+.mbox .mh.se { right: -7px; bottom: -7px; cursor: nwse-resize; }
+.mbox .mrot {
+  position: absolute; left: 50%; top: -30px; margin-left: -8px;
+  width: 16px; height: 16px; border-radius: 50%;
+  background: var(--clay-pink); border: 2px solid #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .35); cursor: grab;
+}
+.shape-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.shape-row .clay-btn { min-width: 46px; }
+.cover-card { flex: 0 0 auto; }

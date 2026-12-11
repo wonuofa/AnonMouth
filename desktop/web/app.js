@@ -12,6 +12,8 @@ const el = (tag, cls, text) => {
 
 const S = {
   schema: [], spec: {}, adv: {}, meta: null,
+  shapes: [], mode: 'overlay', hold: false, undo: [], redo: [],
+  mouthBox: { rect: null, canvas: null, k: 1 },
   t: 0, duration: 0, fps: 30, playing: false, loop: false,
   frameBusy: false, frameW: 900, lastFrameT: -1,
   dirtyTimer: null, overrides: [],
@@ -164,6 +166,7 @@ function renderParams() {
           input.appendChild(o);
         }
         input.value = S.adv[it.key] ?? it.default;
+        input.dataset.key = it.key;
         input.onchange = () => {
           S.adv[it.key] = input.value;
           if (it.key === 'mode') {
@@ -177,6 +180,7 @@ function renderParams() {
         input.type = 'text';
         input.inputMode = 'decimal';
         input.value = S.adv[it.key] ?? it.default;
+        input.dataset.key = it.key;
         input.onchange = () => {
           S.adv[it.key] = input.value;
           scheduleApply(it.key === 'fps' || it.key === 'language' ||
@@ -224,6 +228,9 @@ async function prepare() {
   S.duration = m.duration;
   S.fps = m.fps || 30;
   S.overrides = m.overrides || [];
+  S.shapes = m.shapes || [];
+  S.mode = m.mode || 'overlay';
+  renderShapes();
   $('#track-line').textContent = m.track || (m.layers || []).join(' · ');
   $('#tc-total').textContent = '/ ' + tc(m.duration);
   if (S.t > m.duration) S.t = 0;
@@ -291,8 +298,9 @@ function requestFrame(force = false) {
   const boxW = Math.max(320, screen.clientWidth || 900);
   const boxH = Math.max(220, screen.clientHeight || 420);
   const [cw, ch] = S.meta.canvas || [16, 9];
-  // 让取回的帧正好装进预览框：宽度取「框宽」和「按比例算出的高」中较小的那个
-  const w = Math.max(320, Math.min(1400, Math.round(Math.min(boxW, boxH * cw / ch))));
+  const fit = Math.min(boxW / cw, boxH / ch);
+  const w = Math.max(200, Math.min(1400, Math.round(cw * fit)));
+  const h = Math.max(120, Math.round(ch * fit));
   const t = Math.round(S.t * S.fps) / S.fps;
   if (!force && Math.abs(t - S.lastFrameT) < 1e-6) return;
   if (S.frameBusy) return;
@@ -302,16 +310,19 @@ function requestFrame(force = false) {
   const url = `/api/frame?t=${t.toFixed(3)}&w=${w}&q=${q}&_=${Date.now()}`;
   let node = screen.querySelector('img');
   if (!node) {
-    screen.innerHTML = '';
+    const ph = screen.querySelector('.placeholder');
+    if (ph) ph.remove();
     node = el('img');
     screen.appendChild(node);
   }
   node.style.width = w + 'px';
-  node.style.height = 'auto';
+  node.style.height = h + 'px';
   node.onload = () => {
     S.frameBusy = false;
     S.frameW = w;
     node.dataset.loaded = '1';
+
+    if (!S.playing) refreshMouthBox();
     if (S.playing) nextFrame();
   };
   node.onerror = () => {
@@ -635,8 +646,294 @@ async function boot() {
   renderAssets();
   renderParams();
   bind();
+  bindExtra();
   await prepare();
   S.logAt = 0;
 }
 
 boot();
+
+
+/* ================= 口型覆盖 ================= */
+
+function renderShapes() {
+  const box = $('#shape-btns');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const sh of S.shapes) {
+    const b = el('button', sh === 'closed' ? 'clay-btn ghost small' : 'clay-btn small',
+                 sh === 'closed' ? '闭嘴' : sh);
+    b.onclick = () => pushOverride(sh);
+    box.appendChild(b);
+  }
+  if (!S.shapes.length) {
+    box.appendChild(el('span', 'hint', '还没有识别到口型素材'));
+  }
+}
+
+function snapshot() { return JSON.stringify(S.overrides); }
+
+function syncOverrides(list) {
+  S.overrides = list || [];
+  if (S.meta) S.meta.overrides = S.overrides;
+  drawStrip();
+  updateInfo();
+  requestFrame(true);
+  $('#cover-hint').textContent =
+    S.overrides.length ? `已有 ${S.overrides.length} 条覆盖` : '改完点「开始生成」即生效';
+}
+
+async function pushOverride(shape) {
+  const before = snapshot();
+  const r = await api('set_override', { t: S.t, shape, hold: S.hold });
+  if (!r.ok) { log('覆盖失败：' + (r.error || '')); return; }
+  S.undo.push(before);
+  if (S.undo.length > 100) S.undo.shift();
+  S.redo = [];
+  syncOverrides(r.overrides);
+  log(`第 ${Math.round(S.t * S.fps)} 帧 → ${shape}${S.hold ? '（保持）' : ''}`);
+}
+
+async function doUndo() {
+  if (!S.undo.length) return;
+  S.redo.push(snapshot());
+  const r = await api('set_overrides', { items: JSON.parse(S.undo.pop()) });
+  syncOverrides(r.overrides);
+}
+async function doRedo() {
+  if (!S.redo.length) return;
+  S.undo.push(snapshot());
+  const r = await api('set_overrides', { items: JSON.parse(S.redo.pop()) });
+  syncOverrides(r.overrides);
+}
+
+async function removeHere() {
+  const before = snapshot();
+  const r = await api('remove_override', { t: S.t });
+  if (!r.ok) { log('这里没有覆盖'); return; }
+  S.undo.push(before);
+  S.redo = [];
+  syncOverrides(r.overrides);
+}
+
+function jumpOverride(dir) {
+  if (!S.overrides.length) return;
+  const ts = S.overrides.map((o) => o.t).sort((a, b) => a - b);
+  const eps = 1 / (S.fps * 2);
+  let target = null;
+  if (dir < 0) {
+    for (let i = ts.length - 1; i >= 0; i -= 1) if (ts[i] < S.t - eps) { target = ts[i]; break; }
+    if (target == null) target = ts[ts.length - 1];
+  } else {
+    for (let i = 0; i < ts.length; i += 1) if (ts[i] > S.t + eps) { target = ts[i]; break; }
+    if (target == null) target = ts[0];
+  }
+  pause();
+  seek(target);
+}
+
+/* ================= 预览上拖嘴巴 ================= */
+
+function hideMBox() {
+  const b = $('#mbox');
+  if (b) b.classList.add('hidden');
+}
+
+async function refreshMouthBox() {
+  if (!S.meta || S.mode !== 'overlay' || S.playing) { hideMBox(); return; }
+  const img = $('#screen img');
+  if (!img || !img.naturalWidth) { hideMBox(); return; }
+  const w = S.frameW || img.naturalWidth;
+  let r;
+  try { r = await api('mouthbox', { t: S.t, w }); } catch (e) { return; }
+  if (!r.ok || !r.rect) { hideMBox(); return; }
+  const ir = img.getBoundingClientRect();
+  const sr = $('#screen').getBoundingClientRect();
+  const [cw, ch] = r.canvas;
+  const k = Math.min(ir.width / cw, ir.height / ch);
+  const ox = ir.left - sr.left + (ir.width - cw * k) / 2;
+  const oy = ir.top - sr.top + (ir.height - ch * k) / 2;
+  const box = $('#mbox');
+  S.mouthBox = { rect: r.rect, canvas: r.canvas, k, ox, oy };
+  const [cx, cy, bw, bh] = r.rect;
+  box.style.left = (ox + (cx - bw / 2) * k) + 'px';
+  box.style.top = (oy + (cy - bh / 2) * k) + 'px';
+  box.style.width = Math.max(12, bw * k) + 'px';
+  box.style.height = Math.max(12, bh * k) + 'px';
+  box.classList.remove('hidden');
+}
+
+function nudge(dx, dy) {
+  if (!dx && !dy) return;
+  api('nudge_anchor', { dx, dy }).then(() => requestFrame(true));
+}
+
+function nudgeScale(mul) {
+  if (!mul || Math.abs(mul - 1) < 1e-4) return;
+  api('nudge_mouth', { scale_mul: mul }).then((r) => {
+    if (r.ok) syncMouthInputs();
+    requestFrame(true);
+  });
+}
+
+function nudgeRot(deg) {
+  if (!deg) return;
+  api('nudge_mouth', { rot_delta: deg }).then((r) => {
+    if (r.ok) syncMouthInputs();
+    requestFrame(true);
+  });
+}
+
+function syncMouthInputs() {
+  const sc = document.querySelector('[data-key="mouth_scale"]');
+  const rt = document.querySelector('[data-key="mouth_rotation"]');
+  if (S.adv.mouth_scale != null && sc) sc.value = S.adv.mouth_scale;
+  if (S.adv.mouth_rotation != null && rt) rt.value = S.adv.mouth_rotation;
+}
+
+function bindMouth() {
+  const box = $('#mbox');
+  const screen = $('#screen');
+  if (!box) return;
+  let drag = null;
+  let last = null;
+
+  box.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    let mode = 'move';
+    if (e.target.dataset && e.target.dataset.h) mode = e.target.dataset.h;
+    if (e.target.id === 'mrot') mode = 'rot';
+    drag = { mode, x0: e.clientX, y0: e.clientY };
+    last = { x: e.clientX, y: e.clientY, ang: null, dist: null };
+    box.setPointerCapture(e.pointerId);
+  });
+
+  box.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const k = S.mouthBox.k || 1;
+    if (drag.mode === 'move') {
+      const mx = e.clientX - last.x;
+      const my = e.clientY - last.y;
+      last.x = e.clientX; last.y = e.clientY;
+      const bs = box.style;
+      bs.left = (parseFloat(bs.left) + mx) + 'px';
+      bs.top = (parseFloat(bs.top) + my) + 'px';
+      nudge(mx / k, my / k);
+      return;
+    }
+    const cx = S.mouthBox.ox + S.mouthBox.rect[0] * k;
+    const cy = S.mouthBox.oy + S.mouthBox.rect[1] * k;
+    if (drag.mode === 'rot') {
+      const ang = Math.atan2(e.clientY - cy, e.clientX - cx) * 180 / Math.PI;
+      if (last.ang == null) { last.ang = ang; return; }
+      let d = ang - last.ang;
+      if (d > 180) d -= 360;
+      if (d < -180) d += 360;
+      last.ang = ang;
+      nudgeRot(d);
+      return;
+    }
+    // 四角缩放：按到中心的距离比
+    const dist = Math.hypot(e.clientX - cx, e.clientY - cy);
+    if (last.dist == null) { last.dist = dist; return; }
+    const mul = Math.max(0.5, Math.min(2, dist / Math.max(last.dist, 1)));
+    last.dist = dist;
+    nudgeScale(mul);
+  });
+
+  const end = () => {
+    if (!drag) return;
+    drag = null; last = null;
+    api('save_settings');
+    refreshMouthBox();
+  };
+  box.addEventListener('pointerup', end);
+  box.addEventListener('pointercancel', end);
+
+  // 滚轮缩放 / 右键拖动旋转
+  screen.addEventListener('wheel', (e) => {
+    if (!S.meta || S.mode !== 'overlay') return;
+    e.preventDefault();
+    nudgeScale(e.deltaY < 0 ? 1.05 : 1 / 1.05);
+  }, { passive: false });
+
+  screen.addEventListener('contextmenu', (e) => {
+    if (S.mode === 'overlay') e.preventDefault();
+  });
+  let rot = null;
+  screen.addEventListener('pointerdown', (e) => {
+    if (e.button !== 2 || S.mode !== 'overlay') return;
+    rot = { ang: null };
+  });
+  screen.addEventListener('pointermove', (e) => {
+    if (!rot) return;
+    const ir = $('#screen img').getBoundingClientRect();
+    const ang = Math.atan2(e.clientY - ir.top - ir.height / 2,
+                           e.clientX - ir.left - ir.width / 2) * 180 / Math.PI;
+    if (rot.ang == null) { rot.ang = ang; return; }
+    let d = ang - rot.ang;
+    if (d > 180) d -= 360;
+    if (d < -180) d += 360;
+    rot.ang = ang;
+    nudgeRot(d);
+  });
+  screen.addEventListener('pointerup', (e) => {
+    if (rot) { rot = null; api('save_settings'); }
+  });
+}
+
+/* ================= 工程文件 ================= */
+
+async function saveProject() {
+  const r = await api('pick', { kind: 'project_save' });
+  if (!r.ok || !r.path) return;
+  let path = r.path;
+  if (!/\.json$/i.test(path)) path += '.json';
+  const s = await api('save_project', { path });
+  if (s.ok) log('工程已保存：' + path);
+  else log('保存失败：' + (s.error || ''));
+}
+
+async function openProject() {
+  const r = await api('pick', { kind: 'project' });
+  if (!r.ok || !r.path) return;
+  const s = await api('open_project', { path: r.path });
+  if (!s.ok) { log('打开失败：' + (s.error || '')); return; }
+  const b = s.boot;
+  S.spec = b.spec || {};
+  S.adv = b.advanced || {};
+  renderAssets();
+  renderParams();
+  log('工程已打开：' + r.path);
+  await prepare();
+}
+
+function bindExtra() {
+  $('#hold').onclick = () => {
+    S.hold = !S.hold;
+    $('#hold').setAttribute('aria-checked', String(S.hold));
+  };
+  $('#ov-auto').onclick = removeHere;
+  $('#ov-prev').onclick = () => jumpOverride(-1);
+  $('#ov-next').onclick = () => jumpOverride(1);
+  $('#ov-clear').onclick = async () => {
+    if (!S.overrides.length) return;
+    S.undo.push(snapshot()); S.redo = [];
+    const r = await api('clear_overrides');
+    syncOverrides(r.overrides);
+  };
+  $('#undo').onclick = doUndo;
+  $('#redo').onclick = doRedo;
+  $('#proj-save').onclick = saveProject;
+  $('#proj-open').onclick = openProject;
+  bindMouth();
+  window.addEventListener('keydown', (e) => {
+    if (e.target && /input|select|textarea/i.test(e.target.tagName)) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) doRedo(); else doUndo();
+    }
+    if (e.key === ' ') { e.preventDefault(); if (S.playing) pause(); else play(); }
+  });
+}
