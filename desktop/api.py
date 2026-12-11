@@ -34,6 +34,49 @@ BUILT: dict = {"cfg": None, "timeline": None, "syllables": None,
                "duration": 0.0, "assets": None, "signature": None}
 BASE: dict = {"sig": None, "cfg": None, "syllables": None,
               "base": None, "duration": 0.0}
+
+# 拖动 / 滚轮这类连续操作先写在这里，不写进 STATE["advanced"]：
+# advanced 参与 build 签名，写一次就要重跑整套解析（实测 85ms+重载素材 ≈ 200ms），
+# 60fps 拖动会变成 5fps。松手时 commit_drag() 一次性落盘并只重建一次。
+DRAG: dict = {"char_dx": None, "char_dy": None, "char_scale": None,
+              "bg_dx": None, "bg_dy": None, "bg_scale": None,
+              "mouth_scale": None, "mouth_rotation": None}
+
+
+def _drag_base(key: str) -> float:
+    v = DRAG.get(key)
+    if v is not None:
+        return float(v)
+    try:
+        return float(STATE["advanced"].get(key) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _adv_with_drag() -> dict:
+    adv = dict(STATE["advanced"])
+    for k, v in DRAG.items():
+        if v is not None:
+            adv[k] = v
+    return adv
+
+
+def commit_drag():
+    """松手：把拖动中的值写进正式参数（只重建一次）。"""
+    changed = False
+    for k, v in DRAG.items():
+        if v is None:
+            continue
+        STATE["advanced"][k] = (f"{float(v):.4f}" if k == "char_scale"
+                               else f"{float(v):.1f}")
+        DRAG[k] = None
+        changed = True
+    if changed:
+        _invalidate()
+    return {"ok": True, "advanced": {k: STATE["advanced"].get(k)
+                                     for k in ("char_dx", "char_dy", "char_scale",
+                                               "bg_dx", "bg_dy", "bg_scale",
+                                               "mouth_scale", "mouth_rotation")}}
 JOB: dict = {"running": False, "lines": [], "progress": 0.0, "error": "",
              "cancel": None, "output": ""}
 DIALOG: "DialogBridge | None" = None
@@ -312,7 +355,7 @@ def build(force: bool = False):
                              "」那一组里没有口型零件：贴嘴模式需要 a/i/u/e/o 小图，"
                              "整图切换需要 character_a.png 这类完整立绘"}
         _heal_mouth(spec)
-        spec["advanced"] = STATE["advanced"]
+        spec["advanced"] = _adv_with_drag()
         anchor = (STATE["anchor"] or STATE["keyframe"].get("anchor")
                   or _sidecar_anchor(spec))
         anchor, fixed = _clamp_anchor(anchor, spec)
@@ -1070,10 +1113,9 @@ def nudge_char(dx: float, dy: float):
     cfg["character"]["x"] = float(cfg["character"].get("x", 0)) + float(dx)
     cfg["character"]["y"] = float(cfg["character"].get("y", 0)) + float(dy)
     p = _preview_ratio(cfg)
-    adv = STATE["advanced"]
-    adv["char_dx"] = f"{float(adv.get('char_dx') or 0) + float(dx) / p:.1f}"
-    adv["char_dy"] = f"{float(adv.get('char_dy') or 0) + float(dy) / p:.1f}"
-    return {"ok": True, "dx": float(adv["char_dx"]), "dy": float(adv["char_dy"])}
+    DRAG["char_dx"] = _drag_base("char_dx") + float(dx) / p
+    DRAG["char_dy"] = _drag_base("char_dy") + float(dy) / p
+    return {"ok": True, "dx": DRAG["char_dx"], "dy": DRAG["char_dy"]}
 
 
 def nudge_bg(dx: float, dy: float):
@@ -1087,10 +1129,9 @@ def nudge_bg(dx: float, dy: float):
     cv["bg_dx"] = float(cv.get("bg_dx", 0) or 0) + float(dx)
     cv["bg_dy"] = float(cv.get("bg_dy", 0) or 0) + float(dy)
     p_ratio = _preview_ratio(cfg)
-    adv = STATE["advanced"]
-    adv["bg_dx"] = f"{float(adv.get('bg_dx') or 0) + float(dx) / p_ratio:.1f}"
-    adv["bg_dy"] = f"{float(adv.get('bg_dy') or 0) + float(dy) / p_ratio:.1f}"
-    return {"ok": True, "dx": float(adv["bg_dx"]), "dy": float(adv["bg_dy"])}
+    DRAG["bg_dx"] = _drag_base("bg_dx") + float(dx) / p_ratio
+    DRAG["bg_dy"] = _drag_base("bg_dy") + float(dy) / p_ratio
+    return {"ok": True, "dx": DRAG["bg_dx"], "dy": DRAG["bg_dy"]}
 
 
 def scale_bg(mul: float = 1.0):
@@ -1100,10 +1141,9 @@ def scale_bg(mul: float = 1.0):
         cfg, _a = preview_cfg(PREVIEW.get("width") or 900)
     if not cfg:
         return {"ok": False, "error": "预览还没准备好"}
-    adv = STATE["advanced"]
-    cur = float(adv.get("bg_scale") or 100)
+    cur = _drag_base("bg_scale") or 100.0
     pct = max(20.0, min(600.0, cur * max(0.5, min(2.0, float(mul or 1.0)))))
-    adv["bg_scale"] = f"{pct:.0f}"
+    DRAG["bg_scale"] = pct
     cfg["canvas"]["bg_scale"] = pct / 100.0
     return {"ok": True, "scale": pct}
 
@@ -1111,9 +1151,8 @@ def scale_bg(mul: float = 1.0):
 def reset_bg():
     """背景回到居中 + 铺满 100%。"""
     cfg = PREVIEW.get("cfg")
-    adv = STATE["advanced"]
-    adv.update({"bg_dx": "0", "bg_dy": "0", "bg_scale": "100",
-                "bg_fit": "铺满"})
+    STATE["advanced"]["bg_fit"] = "铺满"
+    DRAG.update({"bg_dx": 0.0, "bg_dy": 0.0, "bg_scale": 100.0})
     if cfg:
         cfg["canvas"].update({"bg_dx": 0.0, "bg_dy": 0.0,
                               "bg_scale": 1.0, "bg_fit": "铺满"})
@@ -1132,10 +1171,8 @@ def scale_char(mul: float = 1.0):
     new = max(0.02, min(12.0, cur * mul))
     cfg["character"]["scale"] = new
     ratio = new / max(cur, 1e-6)          # 被夹紧时用真实比例，别用请求值
-    adv = STATE["advanced"]
-    base = float(adv.get("char_scale") or 0.9)
-    adv["char_scale"] = f"{max(0.02, min(8.0, base * ratio)):.4f}"
-    return {"ok": True, "scale": float(adv["char_scale"])}
+    DRAG["char_scale"] = max(0.02, min(8.0, _drag_base("char_scale") * ratio))
+    return {"ok": True, "scale": DRAG["char_scale"]}
 
 
 # ---------------------------------------------------------------- 工程文件
@@ -1270,8 +1307,8 @@ def nudge_mouth(scale_mul: float = 1.0, rot_delta: float = 0.0,
             float(mouth.get("scale", 0.9)) * float(scale_mul)))
     if rot_delta:
         mouth["rotation"] = (float(mouth.get("rotation", 0)) + float(rot_delta))
-    STATE["advanced"]["mouth_scale"] = f"{float(mouth.get('scale', 0.9)):.3f}"
-    STATE["advanced"]["mouth_rotation"] = f"{float(mouth.get('rotation', 0)):.2f}"
+    DRAG["mouth_scale"] = float(mouth.get("scale", 0.9))
+    DRAG["mouth_rotation"] = float(mouth.get("rotation", 0))
     return {"ok": True, "scale": mouth.get("scale"),
             "rotation": mouth.get("rotation")}
 
@@ -1338,6 +1375,7 @@ def call(fn: str, args: dict | None = None):
              "charbox": charbox, "nudge_char": nudge_char,
              "scale_char": scale_char, "nudge_bg": nudge_bg,
              "scale_bg": scale_bg, "reset_bg": reset_bg,
+             "commit_drag": commit_drag,
              "tracks": _track_list, "set_track": set_track, "autopair": autopair,
              "suggest": suggest,
              "mod_links": mod_links, "set_mod_links": set_mod_links,

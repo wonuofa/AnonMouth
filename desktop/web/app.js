@@ -1165,7 +1165,7 @@ function nudge(dx, dy) {
 function nudgeScale(mul) {
   if (!mul || Math.abs(mul - 1) < 1e-4) return;
   api('nudge_mouth', { scale_mul: mul }).then((r) => {
-    if (r.ok) { syncMouthInputs(); refreshMouthBox(); }
+    if (r.ok) { syncMouthInputs(); refreshMouthBox(); commitDrag(400); }
     requestFrame(true);
   });
 }
@@ -1177,6 +1177,7 @@ function nudgeRot(deg) {
       if (typeof r.rotation === 'number') S.mouthRot = r.rotation;
       syncMouthInputs();
       refreshMouthBox();
+      commitDrag(400);
     }
     requestFrame(true);
   });
@@ -1205,7 +1206,7 @@ function bindMouth() {
     if (e.target.id === 'mgrip') mode = 'move';
     drag = { mode, x0: e.clientX, y0: e.clientY };
     last = { x: e.clientX, y: e.clientY, ang: null, dist: null };
-    box.setPointerCapture(e.pointerId);
+    try { box.setPointerCapture(e.pointerId); } catch (err) { }
   });
 
   box.addEventListener('pointermove', (e) => {
@@ -1244,7 +1245,7 @@ function bindMouth() {
   const end = () => {
     if (!drag) return;
     drag = null; last = null;
-    api('save_settings');
+    commitDrag(60);
     refreshMouthBox();
   };
   box.addEventListener('pointerup', end);
@@ -1394,7 +1395,7 @@ function bindExtra() {
     await api('reset_bg');
     S.adv.bg_dx = '0'; S.adv.bg_dy = '0'; S.adv.bg_scale = '100';
     syncBgInputs();
-    api('save_settings');
+    commitDrag(0);
     requestFrame(true);
     log('背景已居中并铺满');
   };
@@ -1911,6 +1912,7 @@ function scaleChar(mul) {
   api('scale_char', { mul }).then((r) => {
     if (r.ok) { S.adv.char_scale = String(r.scale); syncCharInputs(); }
     requestFrame(true);
+    commitDrag(400);
     setTimeout(refreshCharBox, 150);
   });
 }
@@ -1918,6 +1920,27 @@ function scaleChar(mul) {
 function setBgPanning(on) {
   const sc = $('#screen');
   if (sc) sc.classList.toggle('panning', !!on);
+}
+
+/* 拖动/滚轮期间的值只存在后端内存里（DRAG），松手或停手 260ms 后一次性提交，
+   否则每动一下都会触发整套素材重解析，手感从 60fps 掉到 5fps。 */
+let dragCommitTimer = null;
+function commitDrag(delay = 260) {
+  clearTimeout(dragCommitTimer);
+  dragCommitTimer = setTimeout(async () => {
+    const r = await api('commit_drag');
+    if (!r || !r.ok) return;
+    const a = r.advanced || {};
+    Object.keys(a).forEach((k) => {
+      if (a[k] != null) S.adv[k] = String(a[k]);
+    });
+    syncCharInputs();
+    syncBgInputs();
+    syncMouthInputs();
+    api('save_settings');
+    S.lastFrameT = -1;
+    requestFrame(true);
+  }, delay);
 }
 
 function syncBgInputs() {
@@ -1946,7 +1969,7 @@ function scaleBg(mul) {
     S.adv.bg_scale = String(Math.round(r.scale));
     syncBgInputs();
     requestFrame(true);
-    api('save_settings');
+    commitDrag(400);
   });
 }
 
@@ -1962,7 +1985,7 @@ function bindBg() {
     e.preventDefault();
     drag = true;
     last = { x: e.clientX, y: e.clientY };
-    screen.setPointerCapture(e.pointerId);
+    try { screen.setPointerCapture(e.pointerId); } catch (err) { }
   });
 
   screen.addEventListener('pointermove', (e) => {
@@ -1978,7 +2001,7 @@ function bindBg() {
   const end = () => {
     if (!drag) return;
     drag = null; last = null;
-    api('save_settings');
+    commitDrag(60);
     requestFrame(true);
   };
   screen.addEventListener('pointerup', end);
@@ -2008,7 +2031,7 @@ function bindChar() {
     const k = (S.charBox && S.charBox.k) || 1;
     const r = (S.charBox && S.charBox.rect) || [0, 0, 1, 1];
     center = { x: S.charBox.ox + r[0] * k, y: S.charBox.oy + r[1] * k };
-    box.setPointerCapture(e.pointerId);
+    try { box.setPointerCapture(e.pointerId); } catch (err) { }
   });
 
   box.addEventListener('pointermove', (e) => {
@@ -2034,7 +2057,7 @@ function bindChar() {
   const end = () => {
     if (!drag) return;
     drag = null; last = null;
-    api('save_settings');
+    commitDrag(60);
     refreshCharBox();
   };
   box.addEventListener('pointerup', end);
