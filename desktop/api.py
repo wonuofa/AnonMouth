@@ -57,7 +57,10 @@ def load_settings():
     adv = dict(_schema().defaults())
     adv.update(data.get("advanced") or {})
     STATE["advanced"] = adv
-    STATE["spec"] = data.get("spec") or {"mode": "overlay"}
+    spec = data.get("spec") or {"mode": "overlay"}
+    if spec.get("mouth") and Path(spec["mouth"]).is_file():
+        spec["mouth"] = str(Path(spec["mouth"]).parent)
+    STATE["spec"] = spec
     STATE["language"] = data.get("language") or "auto"
     STATE["format"] = data.get("format") or "MP4 视频 (.mp4)"
     STATE["keyframe"] = data.get("keyframe") or {"a": None, "b": None}
@@ -161,9 +164,24 @@ def apply_group(path: str):
 
 
 def set_spec(patch: dict):
-    STATE["spec"].update({k: v for k, v in (patch or {}).items()})
+    for k, v in (patch or {}).items():
+        if k == "mouth" and v and Path(v).is_file():
+            # 贴嘴模式要的是「口型文件夹」，传单张图的话自动换成它的目录
+            v = str(Path(v).parent)
+        STATE["spec"][k] = v
     _invalidate()
     return {"ok": True, "spec": STATE["spec"]}
+
+
+def _check_files(spec: dict) -> tuple[list[str], list[str]]:
+    """返回 (缺失的键, 缺了但不致命的键)。致命 = 立绘/口型/乐谱。"""
+    missing, soft = [], []
+    for key in ("character", "mouth", "midi", "audio", "subtitle",
+                "blink", "eyes"):
+        v = spec.get(key)
+        if isinstance(v, str) and v and not Path(v).exists():
+            (soft if key in ("audio", "subtitle", "blink", "eyes") else missing).append(key)
+    return missing, soft
 
 
 def set_adv(patch: dict):
@@ -206,6 +224,14 @@ def build(force: bool = False):
     base_sig = _base_signature()
     if force or BASE["sig"] != base_sig or BASE["cfg"] is None:
         spec = copy.deepcopy(STATE["spec"])
+        missing, soft = _check_files(spec)
+        for key in soft:
+            spec[key] = None
+            STATE["spec"][key] = None
+        if missing:
+            names = {"character": "立绘", "mouth": "口型素材", "midi": "乐谱/工程"}
+            return {"error": "文件找不到了：" + "、".join(names.get(k, k) for k in missing)
+                             + "（可能被移动或删除了，重新选一次）"}
         if not spec.get("character"):
             return {"error": "还没有选立绘"}
         if not spec.get("mouth"):
@@ -215,6 +241,16 @@ def build(force: bool = False):
             BUILT.update(cfg=BASE["cfg"], timeline=BASE["base"], syllables=[],
                          duration=BASE["duration"], signature=_signature())
             return BUILT
+        if not _folder_has_vowels(spec.get("mouth")):
+            _heal_mouth(spec)
+        if spec.get("mouth") and Path(spec["mouth"]).exists() \
+                and _mouth_looks_like_art(str(spec["mouth"]), spec.get("character") or ""):
+            STATE["spec"]["mouth"] = None
+            spec["mouth"] = None
+            return {"error": "「" + Path(str(spec.get("character"))).name +
+                             "」那一组里没有口型零件：贴嘴模式需要 a/i/u/e/o 小图，"
+                             "整图切换需要 character_a.png 这类完整立绘"}
+        _heal_mouth(spec)
         spec["advanced"] = STATE["advanced"]
         anchor = STATE["anchor"] or STATE["keyframe"].get("anchor")
         try:
@@ -301,6 +337,7 @@ def meta():
         "params": timeline.param_names,
         "has_audio": bool(STATE["spec"].get("audio")),
         "shapes": _shape_list(cfg),
+        "warnings": _shape_warnings(cfg),
         "image": _image_size(),
         "anchor": list(STATE["anchor"]) if STATE["anchor"] else None,
         "mouth": {"scale": cfg["mouth"].get("scale", 0.9),
@@ -310,6 +347,66 @@ def meta():
         "tracks": _track_list(),
         "track_index": int(STATE["spec"].get("midi_track") or 0),
     }
+
+
+def _shape_warnings(cfg):
+    out = []
+    shapes = (cfg.get("mouth") or {}).get("shapes") or {}
+    vowels = [k for k in shapes if k[:1] in "AIUEO"]
+    if not shapes:
+        out.append("口型素材没识别到：贴嘴模式需要 a/i/u/e/o.png，或整图切换的 character_a.png")
+    elif not vowels:
+        out.append(f"口型素材只有 {len(shapes)} 个（{'、'.join(list(shapes)[:4])}），"
+                   "没有 a/i/u/e/o，嘴不会动")
+    return out
+
+
+def _folder_has_vowels(folder) -> bool:
+    if not folder or not Path(folder).is_dir():
+        return False
+    try:
+        from gui import detect_mouth_folder
+        shapes = detect_mouth_folder(Path(folder))
+        return sum(1 for k in shapes if k[:1] in "AIUEO") >= 2
+    except Exception:
+        return False
+
+
+def _mouth_looks_like_art(folder: str, character: str) -> bool:
+    """口型目录里只有一张图、而且尺寸接近立绘 → 那是立绘，不是嘴零件。"""
+    try:
+        from gui import IMAGE_EXTS
+        from PIL import Image
+        files = [p for p in Path(folder).iterdir()
+                 if p.is_file() and p.suffix.lower() in IMAGE_EXTS]
+        if len(files) != 1 or not character or not Path(character).exists():
+            return False
+        with Image.open(files[0]) as im:
+            a1 = im.width * im.height
+        with Image.open(character) as im:
+            a2 = im.width * im.height
+        return a1 >= 0.5 * a2
+    except Exception:
+        return False
+
+
+def _heal_mouth(spec: dict) -> bool:
+    """口型素材认不出时，试着从立绘所在目录里再找一遍（常见：拖了单张立绘进来）。"""
+    if spec.get("mode") != "overlay":
+        return False
+    try:
+        from gui import detect_mouth_folder
+        folder = Path(spec.get("character") or "").parent
+        if not folder.is_dir():
+            return False
+        shapes = detect_mouth_folder(folder)
+        if sum(1 for k in shapes if k[:1] in "AIUEO") >= 2:
+            spec["mouth"] = str(folder)
+            STATE["spec"]["mouth"] = str(folder)
+            return True
+    except Exception:
+        return False
+    return False
 
 
 def _shape_list(cfg):

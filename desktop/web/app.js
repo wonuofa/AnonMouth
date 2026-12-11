@@ -235,6 +235,10 @@ async function prepare() {
   S.tracks = m.tracks || [];
   renderShapes();
   applyMetaExtras(m);
+  if ((m.warnings || []).length) {
+    m.warnings.forEach((w) => log('⚠ ' + w));
+    setStatus(m.warnings[0], 'warn');
+  }
   $('#track-line').textContent = m.track || (m.layers || []).join(' · ');
   $('#tc-total').textContent = '/ ' + tc(m.duration);
   if (S.t > m.duration) S.t = 0;
@@ -307,8 +311,9 @@ function requestFrame(force = false) {
   const h = Math.max(120, Math.round(ch * fit));
   const t = Math.round(S.t * S.fps) / S.fps;
   if (!force && Math.abs(t - S.lastFrameT) < 1e-6) return;
-  if (S.frameBusy) return;
+  if (S.frameBusy) { S.framePending = true; return; }
   S.frameBusy = true;
+  S.busySince = Date.now();
   S.lastFrameT = t;
   const q = S.playing ? 62 : 88;
   const url = `/api/frame?t=${t.toFixed(3)}&w=${w}&q=${q}&_=${Date.now()}`;
@@ -323,37 +328,22 @@ function requestFrame(force = false) {
   node.style.height = h + 'px';
   node.onload = () => {
     S.frameBusy = false;
+    S.busySince = 0;
     S.frameW = w;
     node.dataset.loaded = '1';
-
+    S.frames = (S.frames || 0) + 1;
+    document.body.dataset.frames = S.frames;
     if (!S.playing) refreshMouthBox();
-    if (S.playing) nextFrame();
+    if (S.framePending) { S.framePending = false; requestFrame(true); }
   };
   node.onerror = () => {
     S.frameBusy = false;
+    S.busySince = 0;
     node.dataset.error = '1';
     setStatus('预览帧获取失败', 'bad');
-    if (S.playing) nextFrame();
+    if (S.framePending) { S.framePending = false; requestFrame(true); }
   };
   node.src = url;
-}
-
-function nextFrame() {
-  if (!S.playing) return;
-  const au = $('#au');
-  if (S.hasAudio && au && !au.paused) {
-    S.t = au.currentTime;
-  } else {
-    S.t += 1 / S.fps;
-  }
-  if (S.t >= S.duration) {
-    if (S.loop) S.t = 0;
-    else { S.t = S.duration; pause(); }
-  }
-  requestFrame();
-  updateInfo();
-  drawStrip();
-  updateMod(S.t);
 }
 
 /* ---------------- 时间轴条 ---------------- */
@@ -465,20 +455,65 @@ function play() {
   if (S.t >= S.duration - 1e-3) S.t = 0;
   const au = $('#au');
   if (S.hasAudio && au) {
-    try { au.currentTime = S.t; au.play(); } catch (e) { }
+    try { au.currentTime = S.t; const pr = au.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (e) { }
   }
   S.playing = true;
   $('#play').textContent = '⏸ 暂停';
   requestFrame(true);
+  startTick();
 }
 
 function pause() {
   S.playing = false;
+  stopTick();
   const au = $('#au');
   if (au && !au.paused) { try { au.pause(); } catch (e) { } }
   $('#play').textContent = '▶ 播放';
   requestFrame(true);
 }
+
+/* 播放循环：用定时器推进播放头（和旧版 Tk 的 _tick 一样），
+   绝不把「下一帧」挂在图片 onload 上——网络抖一下就不会卡死。 */
+function startTick() {
+  stopTick();
+  const fps = Math.max(10, Math.min(60, S.fps || 30));
+  S.tickTimer = setInterval(tick, Math.max(16, Math.round(1000 / fps)));
+}
+
+function stopTick() {
+  if (S.tickTimer) { clearInterval(S.tickTimer); S.tickTimer = null; }
+}
+
+function tick() {
+  if (!S.playing) { stopTick(); return; }
+  // 请求卡住超过 2 秒就放开锁，避免永远停在"忙"
+  if (S.frameBusy && S.busySince && Date.now() - S.busySince > 2000) {
+    S.frameBusy = false;
+  }
+  const au = $('#au');
+  let advanced = false;
+  if (S.hasAudio && au && !au.paused && au.readyState >= 2) {
+    const at = au.currentTime;
+    if (at > S.t - 0.002) { S.t = at; advanced = true; }
+  }
+  if (!advanced) S.t += 1 / (S.fps || 30);   // 音频还没就绪/被暂停时，按帧率自己走
+  if (S.t >= S.duration) {
+    if (S.loop) {
+      S.t = 0;
+      if (S.hasAudio && au) { try { au.currentTime = 0; } catch (e) { } }
+    } else {
+      S.t = S.duration;
+      pause();
+      return;
+    }
+  }
+  requestFrame();
+  updateInfo();
+  drawStrip();
+  updateMod(S.t);
+}
+
+/* ---------------- 时间轴条 ---------------- */
 
 function seek(t) {
   S.t = Math.max(0, Math.min(t, S.duration || 0));
@@ -676,6 +711,9 @@ async function boot() {
   bindExtra();
   await prepare();
   S.logAt = 0;
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('t')) seek(parseFloat(qs.get('t')) || 0);
+  if (qs.get('autoplay') === '1') play();
 }
 
 boot();
@@ -1357,13 +1395,23 @@ async function handleDrop(files) {
     if (!up.ok) { log('导入失败：' + (up.error || '')); setStatus('导入失败', 'bad'); continue; }
     setStatus('素材就绪');
     if (kind === 'image') {
-      if (/嘴|mouth|口/i.test(f.name)) await setAsset('mouth', up.path);
-      else {
-        const g = await api('apply_group', { path: up.path });
+      // 先按命名找同组（睁眼/闭眼 + 张嘴a/i/u/e/o）：找到就用整组，
+      // 找不到再判断是不是一颗“嘴零件”（a.png / 闭嘴.png 这种）
+      const g = await api('apply_group', { path: up.path });
+      if (g.grouped) {
         S.spec = g.spec;
         renderAssets();
         scheduleApply(true);
-        log(g.grouped ? '已自动补齐整组' : '已设为立绘');
+        log('已按命名自动补齐整组：' + f.name);
+      } else {
+        const stem = f.name.replace(/\.[^.]+$/, '');
+        if (/^(a|i|u|e|o|closed|闭嘴|闭口)[0-9]*$/i.test(stem)) {
+          await setAsset('mouth', up.path);
+          log('已作为口型零件导入（使用所在文件夹的全部口型）');
+        } else {
+          await setAsset('character', up.path);
+          log('已作为立绘导入');
+        }
       }
     } else if (kind === 'midi') {
       await setAsset('midi', up.path);
