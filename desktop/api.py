@@ -680,15 +680,38 @@ def preview_cfg(width: int):
     return cfg, PREVIEW["assets"]
 
 
+# 眨眼时间表缓存：随机模式下每次调用都会摇出不同结果，
+# 预览如果每帧都重摇，眼睛就会变成"单帧随机闪"，看起来像眨眼特别频繁。
+_BLINK = {"key": None, "windows": []}
+
+
+def _blinks_for(cfg: dict, duration: float):
+    """按配置缓存一张眨眼表：同一套参数下，预览的每一次取帧都用同一张表。"""
+    from lipsync.renderer import _blink_windows
+    e = cfg.get("eyes") or {}
+    m = cfg.get("mouth") or {}
+    key = (round(float(duration), 3),
+           float(e.get("blink_min_interval", 2.0)),
+           float(e.get("blink_max_interval", 4.6)),
+           float(e.get("blink_duration", 0.12)),
+           bool(e.get("blink_random", True)),
+           bool(e.get("closed_path")) or bool((cfg.get("character") or {}).get("blink_path")),
+           str(m.get("mode", "overlay")),
+           bool(m.get("closed_eye_shapes")))
+    if _BLINK["key"] != key:
+        _BLINK.update(key=key, windows=_blink_windows(cfg, duration))
+    return _BLINK["windows"]
+
+
 def frame(t: float, width: int = 900, quality: int = 82):
-    from lipsync.renderer import compose_frame, _blink_windows
+    from lipsync.renderer import compose_frame
     b = build()
     if "error" in b:
         return None
     cfg, assets = preview_cfg(width)
     if not assets:
         return None
-    blinks = _blink_windows(cfg, b["duration"])
+    blinks = _blinks_for(cfg, b["duration"])
     t = max(0.0, min(float(t), b["duration"]))
     img = compose_frame(assets, cfg, b["timeline"], t, blinks)
     if not cfg["canvas"].get("background"):
@@ -1045,14 +1068,14 @@ def open_project(path: str):
 
 def mouthbox(t: float, w: int = 900):
     """嘴巴在预览帧里的包围盒（帧像素坐标），给前端画变换框。"""
-    from lipsync.renderer import plan_frame, _blink_windows
+    from lipsync.renderer import plan_frame
     b = build()
     if "error" in b:
         return {"ok": False, "error": b["error"]}
     cfg, assets = preview_cfg(w)
     if not cfg:
         return {"ok": False}
-    blinks = _blink_windows(cfg, b["duration"])
+    blinks = _blinks_for(cfg, b["duration"])
     _bg, sprites = plan_frame(assets, cfg, b["timeline"], float(t), blinks)
     mouth = None
     body = None
