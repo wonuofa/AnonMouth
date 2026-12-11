@@ -13,6 +13,7 @@ const el = (tag, cls, text) => {
 const S = {
   schema: [], spec: {}, adv: {}, meta: null,
   shapes: [], mode: 'overlay', hold: false, undo: [], redo: [],
+  mouthSel: false,
   mouthBox: { rect: null, canvas: null, k: 1 },
   t: 0, duration: 0, fps: 30, playing: false, loop: false,
   frameBusy: false, frameW: 900, lastFrameT: -1,
@@ -812,7 +813,7 @@ function hideMBox() {
 }
 
 async function refreshMouthBox() {
-  if (!S.meta || S.mode !== 'overlay' || S.playing) { hideMBox(); return; }
+  if (!S.meta || S.mode !== 'overlay' || S.playing || !S.mouthSel) { hideMBox(); return; }
   const img = $('#screen img');
   if (!img || !img.naturalWidth) { hideMBox(); return; }
   const w = S.frameW || img.naturalWidth;
@@ -825,6 +826,7 @@ async function refreshMouthBox() {
 }
 
 function placeMouthBox(r) {
+  if (!S.mouthSel) return;
   const img = $('#screen img');
   if (!img) return;
   const ir = img.getBoundingClientRect();
@@ -949,7 +951,7 @@ function bindMouth() {
     // 四角缩放：按到中心的距离比
     const dist = Math.hypot(e.clientX - cx, e.clientY - cy);
     if (last.dist == null) { last.dist = dist; return; }
-    const mul = Math.max(0.5, Math.min(2, dist / Math.max(last.dist, 1)));
+    const mul = Math.max(0.94, Math.min(1.06, dist / Math.max(last.dist, 1)));
     last.dist = dist;
     nudgeScale(mul);
   });
@@ -964,10 +966,11 @@ function bindMouth() {
   box.addEventListener('pointercancel', end);
 
   // 滚轮缩放 / 右键拖动旋转
-  screen.addEventListener('wheel', (e) => {
-    if (!S.meta || S.mode !== 'overlay') return;
+  box.addEventListener('wheel', (e) => {
+    if (!S.mouthSel) return;
     e.preventDefault();
-    nudgeScale(e.deltaY < 0 ? 1.05 : 1 / 1.05);
+    e.stopPropagation();
+    nudgeScale(e.deltaY < 0 ? 1.03 : 1 / 1.03);
   }, { passive: false });
 
   screen.addEventListener('contextmenu', (e) => {
@@ -1063,6 +1066,20 @@ function bindExtra() {
   };
   bindMouth();
   bindDrop();
+  $('#mouthsel').onclick = () => {
+    S.mouthSel = !S.mouthSel;
+    $('#mouthsel').setAttribute('aria-checked', String(S.mouthSel));
+    if (S.mouthSel) refreshMouthBox(); else { hideMBox(); api('save_settings'); }
+  };
+  $('#m-shrink').onclick = () => nudgeScale(1 / 1.05);
+  $('#m-grow').onclick = () => nudgeScale(1.05);
+  $('#m-rotl').onclick = () => nudgeRot(-5);
+  $('#m-rotr').onclick = () => nudgeRot(5);
+  $('#m-reset').onclick = async () => {
+    const cur = Number(S.mouthRot) || 0;
+    if (cur) await nudgeRot(-cur);
+    api('save_settings');
+  };
   window.addEventListener('keydown', (e) => {
     if (e.target && /input|select|textarea/i.test(e.target.tagName)) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {

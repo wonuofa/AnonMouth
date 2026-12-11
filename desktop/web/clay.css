@@ -276,6 +276,15 @@ select.clay-input { appearance: none; cursor: pointer;
   background: #ecd5e0; border-radius: 999px;
   border: 2px solid transparent; background-clip: content-box;
 }
+.side-tool {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  padding: 8px 10px; border-radius: 18px;
+  background: #fffafd;
+  box-shadow: inset 2px 2px 5px rgba(255,255,255,.9),
+             inset -2px -2px 5px rgba(124,63,88,.05);
+}
+.side-tool .clay-btn { padding: 6px 10px; font-size: 13px; }
+.side-tool .clay-switch { --w: 38px; --h: 22px; }
 .side-cover {
   background: linear-gradient(160deg, #fffafd, #fff4f9);
   border-radius: 20px; padding: 12px 14px;
