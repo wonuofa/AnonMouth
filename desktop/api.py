@@ -163,6 +163,37 @@ def apply_group(path: str):
     return {"ok": True, "spec": STATE["spec"], "grouped": True}
 
 
+def autopair(kind: str, path: str):
+    """选了一张图 → 把它同目录的其它素材一起配齐（旧版「一张图补齐整组」）。"""
+    from gui import scan_project_folder
+    spec = STATE["spec"]
+    src = Path(path)
+    folder = src.parent if src.is_file() else src
+    if not folder.is_dir():
+        return {"ok": False, "error": "路径不对"}
+    found = scan_project_folder(folder)
+
+    if kind == "character" and src.is_file():
+        spec["character"] = str(src)
+    elif kind == "mouth":
+        spec["mouth"] = str(folder)
+
+    filled = []
+    for key in ("character", "mouth", "midi", "audio", "subtitle", "blink", "eyes"):
+        if not spec.get(key) and found.get(key):
+            spec[key] = found[key]
+            filled.append(key)
+    # 整个工程是「整图切换」命名（character_a.png 那套），而当前口型认不出元音 → 跟着切模式
+    if found.get("mode") == "swap" and found.get("full_shapes") \
+            and not _folder_has_vowels(spec.get("mouth")):
+        spec["mode"] = "swap"
+        spec["full_shapes"] = found["full_shapes"]
+        spec["closed_eye_shapes"] = found.get("closed_eye_shapes")
+        filled.append("整图切换")
+    _invalidate()
+    return {"ok": True, "spec": spec, "filled": filled, "folder": str(folder)}
+
+
 def set_spec(patch: dict):
     for k, v in (patch or {}).items():
         if k == "mouth" and v and Path(v).is_file():
@@ -1019,7 +1050,7 @@ def call(fn: str, args: dict | None = None):
              "clear_overrides": clear_overrides, "save_project": save_project,
              "open_project": open_project, "mouthbox": mouthbox,
              "nudge_anchor": nudge_anchor, "nudge_mouth": nudge_mouth,
-             "tracks": _track_list, "set_track": set_track,
+             "tracks": _track_list, "set_track": set_track, "autopair": autopair,
              "mod_links": mod_links, "set_mod_links": set_mod_links,
              "custom_shapes": custom_shapes, "add_custom_shape": add_custom_shape,
              "remove_custom_shape": remove_custom_shape,

@@ -109,9 +109,16 @@ function renderAssets() {
 async function setAsset(key, path) {
   const patch = {};
   patch[key] = path || null;
-  if (key === 'mouth' && path) patch.mode = S.spec.mode || 'overlay';
   const r = await api('set_spec', { patch });
   S.spec = r.spec;
+  // 选立绘或口型：顺手把同目录的乐谱 / 音频 / 眨眼图一起配齐（旧版就是这个行为）
+  if (path && (key === 'character' || key === 'mouth')) {
+    const ap = await api('autopair', { kind: key, path });
+    if (ap.ok) {
+      S.spec = ap.spec;
+      if (ap.filled.length) log('已自动配齐：' + ap.filled.join('、'));
+    }
+  }
   renderAssets();
   scheduleApply(true);
 }
@@ -1407,10 +1414,10 @@ async function handleDrop(files) {
         const stem = f.name.replace(/\.[^.]+$/, '');
         if (/^(a|i|u|e|o|closed|闭嘴|闭口)[0-9]*$/i.test(stem)) {
           await setAsset('mouth', up.path);
-          log('已作为口型零件导入（使用所在文件夹的全部口型）');
+          log('已作为口型零件导入');
         } else {
           await setAsset('character', up.path);
-          log('已作为立绘导入');
+          log('已作为立绘导入，并自动配对同目录素材');
         }
       }
     } else if (kind === 'midi') {
