@@ -374,6 +374,20 @@ async function refreshSuggestions() {
       if (!v) { b.textContent = ''; return; }
       b.textContent = `弹跳频率：这首歌 ${Math.round(sug.bpm)} BPM，建议 ${v}Hz（点这里应用）`;
       b.onclick = () => applySuggestion('bounce_freq', v);
+    } else if (kind === 'pitch') {
+      if (sug.pitch_center == null) { b.textContent = ''; return; }
+      b.textContent = `音高基准：整轨中位音 ${sug.pitch_name}（${sug.pitch_center}）`
+        + `，跨度 ±${sug.pitch_span} 半音（点这里应用）`;
+      b.onclick = () => {
+        S.adv.pitch_center = String(Math.round(sug.pitch_center));
+        S.adv.pitch_span = String(sug.pitch_span);
+        const a = document.querySelector('[data-key="pitch_center"]');
+        const c = document.querySelector('[data-key="pitch_span"]');
+        if (a) a.value = S.adv.pitch_center;
+        if (c) c.value = S.adv.pitch_span;
+        scheduleApply(true);
+        log(`音高基准已设为 ${sug.pitch_name}（${sug.pitch_center}），跨度 ±${sug.pitch_span} 半音`);
+      };
     }
   });
 }

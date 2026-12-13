@@ -772,12 +772,28 @@ _CACHE: dict[tuple[str, float], Project] = {}
 _CACHE_LIMIT = 4
 
 
-def _attach_pitch_curve(track) -> None:
-    """用「音符音高」合成一条 0~1 的 `pitch` 曲线（所有工程格式通用）。
+def _pitch_normalize(points, center=None, span=None):
+    """原始音高（半音） → 0~1：center 处为 0.5，±span 处为 0.15/0.85。"""
+    if not points:
+        return []
+    ys = sorted(v for _, v in points)
+    lo = ys[max(0, int(len(ys) * 0.10) - 1)]
+    hi = ys[min(len(ys) - 1, int(len(ys) * 0.90))]
+    med = ys[len(ys) // 2]
+    c = float(center) if center else float(med)
+    sp = float(span) if span else max(0.5, (hi - lo) / 2.0)
+    sp = max(0.5, sp)
+    return [(t, max(0.0, min(1.0, 0.5 + 0.7 * (float(v) - c) / (2.0 * sp))))
+            for t, v in points]
 
-    为什么用音符而不是绝对频率：音高在视觉上只该表达「唱得高/低」，
-    归一化到本首歌曲的音域之后，高音→接近 1、低音→接近 0，
-    再乘到弹跳/整体缩放上就是「唱得高动画更明显」。
+
+def _attach_pitch_curve(track) -> None:
+    """用「音符音高」合成音高数据（所有工程格式通用）。
+
+    存两份：
+    - ``curves["pitch"]``：0~1 曲线（默认以整轨中位音为 0.5），兼容旧逻辑；
+    - ``param_info["pitch"]["points_raw"]``：原始半音值，用户改「基准/跨度」时按它重算，
+      这样不会被 p10/p90 的截断吃掉极端高/低音。
     """
     if "pitch" in (track.curves or {}) or not track.notes:
         return
@@ -792,23 +808,66 @@ def _attach_pitch_curve(track) -> None:
         a = float(getattr(n, "start", 0.0))
         b = a + float(getattr(n, "duration", 0.0) or 0.0)
         pts.append((a, p))
-        pts.append((b, p))
+        # 结尾点往前挪 1ms：否则和下一个音符的起点同时刻，去重时会被覆盖，
+        # 整个音符变成从本音滑到下一个音的斜坡（听起来像一直在滑音）。
+        pts.append((max(a, b - 0.001), p))
     if len(pts) < 4:
         return
-    pts.sort()
+    # 同一时刻会有「上一音符结束 + 下一音符开始」两个点：后者优先
+    dedup: dict[float, float] = {}
+    for t, v in pts:
+        dedup[t] = v
+    pts = sorted(dedup.items())
     ys = [v for _, v in pts]
     if max(ys) - min(ys) < 1.0:       # 整轨同一个音，映射了也没意义
-        return
-    norm, rng = _normalize_curve(pts, "pitch")
-    if not norm:
         return
     if track.curves is None:
         track.curves = {}
     if track.param_info is None:
         track.param_info = {}
-    track.curves["pitch"] = norm
-    track.param_info["pitch"] = {"kind": "curve", "points": len(norm),
-                                 "raw": rng, "flat": _is_flat(rng, "pitch")}
+    track.curves["pitch"] = _pitch_normalize(pts)
+    ys_sorted = sorted(ys)
+    lo = ys_sorted[max(0, int(len(ys_sorted) * 0.10) - 1)]
+    hi = ys_sorted[min(len(ys_sorted) - 1, int(len(ys_sorted) * 0.90))]
+    median = ys_sorted[len(ys_sorted) // 2]
+    track.param_info["pitch"] = {"kind": "curve", "points": len(pts),
+                                 "raw": (min(ys), max(ys)), "flat": False,
+                                 "lo": round(lo, 2), "hi": round(hi, 2),
+                                 "center": round(median, 2),
+                                 "points_raw": pts}
+
+
+def pitch_center_info(track) -> dict | None:
+    """返回该轨音高的建议基准：{"center": 中位音, "span": 建议跨度, "lo", "hi"}。"""
+    info = (getattr(track, "param_info", {}) or {}).get("pitch") or {}
+    if not info or info.get("flat"):
+        return None
+    lo, hi = info.get("lo"), info.get("hi")
+    if lo is None or hi is None or float(hi) - float(lo) < 1.0:
+        return None
+    return {"center": float(info.get("center", (lo + hi) / 2)),
+            "span": round((float(hi) - float(lo)) / 2.0, 2),
+            "lo": float(lo), "hi": float(hi)}
+
+
+def recenter_pitch_curve(points, info: dict, center=None, span=None):
+    """按用户给的「基准音高」重算 0~1 曲线（优先用原始半音点）。"""
+    raw = (info or {}).get("points_raw")
+    if raw:
+        return _pitch_normalize(raw, center, span)
+    if not points:
+        return points
+    lo = float((info or {}).get("lo") or 0.0)
+    hi = float((info or {}).get("hi") or 0.0)
+    if hi - lo < 1e-6:
+        return points
+    c = float(center) if center else (lo + hi) / 2.0
+    sp = max(0.5, float(span) if span else (hi - lo) / 2.0)
+    out = []
+    for t, v in points:      # 旧数据没有原始点：只能按 p10/p90 反算（会截断两端）
+        raw_v = lo + (float(v) - 0.15) / 0.7 * (hi - lo)
+        out.append((t, max(0.0, min(1.0, 0.5 + 0.7 * (raw_v - c) / (2.0 * sp)))))
+    return out
 
 
 def parse_project(path: str | Path) -> Project:

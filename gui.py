@@ -1250,6 +1250,15 @@ def prepare_timeline(spec, anchor, language, log=lambda s: None):
             log("力度：按音符 velocity 计算（工程里没有力度曲线）")
         proj_curves = dict(getattr(track, "curves", {}) or {})
         proj_channels = dict(getattr(track, "channels", {}) or {})
+        # 音高曲线的“基准”（0.5 = 乘数 1）允许用户指定；空=用整轨中位音
+        _pinfo = (getattr(track, "param_info", {}) or {}).get("pitch") or {}
+        if "pitch" in proj_curves and _pinfo:
+            from lipsync.project_parser import recenter_pitch_curve
+            _adv = spec.get("advanced") or {}
+            _c = _num(_adv.get("pitch_center"), 0.0, float, 0, 127)
+            _sp = _num(_adv.get("pitch_span"), 0.0, float, 0.5, 36)
+            proj_curves["pitch"] = recenter_pitch_curve(
+                proj_curves["pitch"], _pinfo, _c or None, _sp or None)
         if proj_curves or proj_channels:
             from lipsync.project_parser import param_label
             names = list(proj_curves) + list(proj_channels)

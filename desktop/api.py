@@ -452,7 +452,30 @@ def suggest():
                 out["bounce_freq"] = round(min(4.0, max(0.5, float(bpm) / 120.0)), 2)
     except Exception:
         pass
+    # 音高基准建议：整轨中位音（MIDI 60 = C4）
+    try:
+        midi = STATE["spec"].get("midi")
+        if midi and Path(midi).exists():
+            from lipsync.project_parser import load_track, pitch_center_info
+            tr = load_track(midi, int(STATE["spec"].get("midi_track") or 0))
+            pc = pitch_center_info(tr)
+            if pc:
+                out["pitch_center"] = pc["center"]
+                out["pitch_span"] = pc["span"]
+                out["pitch_lo"] = pc["lo"]
+                out["pitch_hi"] = pc["hi"]
+                out["pitch_name"] = _note_name(pc["center"])
+    except Exception:
+        pass
     return out
+
+
+def _note_name(v: float) -> str:
+    """MIDI 音符号 → 音名（60 = C4）。"""
+    names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+    n = int(round(float(v)))
+    octave = n // 12 - 1
+    return f"{names[n % 12]}{octave}"
 
 
 def meta():

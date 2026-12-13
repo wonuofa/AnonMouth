@@ -81,6 +81,11 @@ GROUPS = [
         _check("mod_enabled", "启用参数映射"),
         {"t": "modmap"},
         _row(_f("mod_smooth", "平滑(秒)", 5)),
+        _row(_f("pitch_center", "音高基准(MIDI,60=C4)", 8),
+             _f("pitch_span", "音高跨度(±半音)", 7)),
+        {"t": "suggest", "kind": "pitch"},
+        _note("音高基准 = 乘数为 1 的那个音：唱到它上面动画变强、下面变弱。"
+              "留空=用整轨中位音；跨度决定多快到满格（越小越敏感）。"),
         _note("把工程里的响度 / 张力 / 气声 / 口型开合等参数，按幅度映射到"
               "嘴大小、弹跳、整体缩放、呼吸、旋转速度。"),
     ]},
@@ -147,5 +152,6 @@ def defaults() -> dict:
               "heat_enabled": False, "mouth_mirror": False,
               "bg_color": "#18181c", "bg_image": "",
               "bg_fit": "铺满", "bg_scale": "100", "bg_dx": "0", "bg_dy": "0",
+              "pitch_center": "", "pitch_span": "",
               "canvas_w": "0", "canvas_h": "0"})
     return d
