@@ -47,7 +47,7 @@ PARAM_LABELS = {
     "tension": "张力", "breathiness": "气声", "voicing": "发声",
     "gender": "性别", "toneShift": "音色偏移", "pitchDelta": "音高偏差",
     "vibratoEnv": "颤音包络", "pitchBend": "弯音",
-    "pitchBendSens": "弯音灵敏度",
+    "pitchBendSens": "弯音灵敏度", "pitch": "音高",
     "opening": "口型开合", "velocity": "音符力度",
     "accent": "重音", "decay": "衰减",
     "bendDepth": "弯音深度", "bendLength": "弯音长度",
@@ -60,6 +60,7 @@ PARAM_SPREAD = {
     "loudness": 3.0, "tension": 0.05, "breathiness": 0.05, "voicing": 0.05,
     "gender": 0.05, "toneShift": 0.05, "vibratoEnv": 0.05,
     "pitchDelta": 40.0, "pitchBend": 400.0, "pitchBendSens": 1.0,
+    "pitch": 1.0,          # 半音：整轨跨度不足 1 个半音就当没变化
     "dynamics": 6.0, "dyn": 6.0, "pitd": 40.0,
     "velocity": 6.0, "opening": 6.0, "accent": 6.0, "decay": 6.0,
     "bendDepth": 1.0, "bendLength": 1.0,
@@ -771,6 +772,45 @@ _CACHE: dict[tuple[str, float], Project] = {}
 _CACHE_LIMIT = 4
 
 
+def _attach_pitch_curve(track) -> None:
+    """用「音符音高」合成一条 0~1 的 `pitch` 曲线（所有工程格式通用）。
+
+    为什么用音符而不是绝对频率：音高在视觉上只该表达「唱得高/低」，
+    归一化到本首歌曲的音域之后，高音→接近 1、低音→接近 0，
+    再乘到弹跳/整体缩放上就是「唱得高动画更明显」。
+    """
+    if "pitch" in (track.curves or {}) or not track.notes:
+        return
+    pts: list[tuple[float, float]] = []
+    for n in track.notes:
+        try:
+            p = float(getattr(n, "note", None))
+        except (TypeError, ValueError):
+            continue
+        if p <= 0:
+            continue
+        a = float(getattr(n, "start", 0.0))
+        b = a + float(getattr(n, "duration", 0.0) or 0.0)
+        pts.append((a, p))
+        pts.append((b, p))
+    if len(pts) < 4:
+        return
+    pts.sort()
+    ys = [v for _, v in pts]
+    if max(ys) - min(ys) < 1.0:       # 整轨同一个音，映射了也没意义
+        return
+    norm, rng = _normalize_curve(pts, "pitch")
+    if not norm:
+        return
+    if track.curves is None:
+        track.curves = {}
+    if track.param_info is None:
+        track.param_info = {}
+    track.curves["pitch"] = norm
+    track.param_info["pitch"] = {"kind": "curve", "points": len(norm),
+                                 "raw": rng, "flat": _is_flat(rng, "pitch")}
+
+
 def parse_project(path: str | Path) -> Project:
     """解析任意受支持的乐谱/工程文件，返回多轨道结果。"""
     p = Path(path)
@@ -794,6 +834,9 @@ def parse_project(path: str | Path) -> Project:
         proj = _parse_ust(p)
     else:
         raise ProjectError(f"不支持的工程格式：{ext or '(无扩展名)'}")
+
+    for tr in proj.tracks:
+        _attach_pitch_curve(tr)
 
     if len(_CACHE) >= _CACHE_LIMIT:
         _CACHE.pop(next(iter(_CACHE)))

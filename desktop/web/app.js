@@ -485,7 +485,7 @@ const SRC_LABEL = {
   velocity: '音符力度', dynamics: '力度', dyn: '力度', loudness: '响度',
   tension: '张力', breathiness: '气声', opening: '口型开合',
   accent: '重音', decay: '衰减', pitchBend: '弯音',
-  pitchBendSens: '弯音灵敏度', voicing: '发声',
+  pitchBendSens: '弯音灵敏度', voicing: '发声', pitch: '音高',
 };
 
 function updateMod(t) {
@@ -1558,8 +1558,8 @@ function openTracks() {
 /* ================= 参数映射表 ================= */
 
 const MOD_SRC = [['velocity', '音符力度'], ['dynamics', '力度'], ['loudness', '响度'],
-                 ['opening', '口型开合'], ['tension', '张力'], ['breathiness', '气声'],
-                 ['accent', '重音'], ['pitchBend', '弯音']];
+                 ['pitch', '音高'], ['opening', '口型开合'], ['tension', '张力'],
+                 ['breathiness', '气声'], ['accent', '重音'], ['pitchBend', '弯音']];
 
 function openModMap() {
   const cur = (S.bootModLinks && S.bootModLinks.length) ? S.bootModLinks
