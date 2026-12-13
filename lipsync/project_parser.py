@@ -3,7 +3,8 @@
 只解析「音符 + 歌词 + 力度」，不做音频合成。时间单位是实测确认的：
 
 - ``.svp``  Synthesizer V Studio：UTF-8 JSON，文件尾部带一个 ``\\x00``。
-  时间单位 blick：**1 个全音符 = 705,600,000 blick**（1 个四分音符 = 176,400,000）。
+  时间单位 blick：**1 个四分音符 = 705,600,000 blick**（全音符 = 4 倍）。
+  （早期误按「全音符 = 705,600,000」换算，导致 SVP 的时间轴整体慢 4 倍。）
   音符在 ``track.mainGroup.notes``（dict）或 ``track.groups[].notes``（list）。
   力度是 ``mainGroup.parameters.loudness``，点格式为扁平的 ``[x0, y0, x1, y1, ...]``。
 - ``.vpr``  VOCALOID 5：ZIP 容器，内含 ``Project/sequence.json``。
@@ -31,8 +32,8 @@ import xml.etree.ElementTree as ET
 from .curves import Curve, relative_mapper
 from .midi_parser import Syllable, finalize_syllables, parse_midi
 
-#: Synthesizer V 的时间单位：一个全音符的 blick 数（四分音符 = 它的 1/4）
-BLICK_PER_WHOLE = 705_600_000.0
+#: Synthesizer V 的时间单位：一个「四分音符」的 blick 数（705,600,000）
+BLICK_PER_QUARTER = 705_600_000.0
 
 #: VOCALOID 5 工程（vpr）里 tick 与四分音符的比例
 VPR_TICKS_PER_QUARTER = 480.0
@@ -247,7 +248,7 @@ def _parse_svp(path: Path) -> Project:
     warnings: list[str] = []
     tempo_ev = []
     for ev in (data.get("time") or {}).get("tempo") or []:
-        pos = float(ev.get("position") or 0) / BLICK_PER_WHOLE * 4.0
+        pos = float(ev.get("position") or 0) / BLICK_PER_QUARTER
         tempo_ev.append((pos, float(ev.get("bpm") or 120.0)))
     tmap = _TempoMap(tempo_ev)
 
@@ -272,7 +273,7 @@ def _parse_svp(path: Path) -> Project:
                 continue
             raw_pts = []
             for j in range(0, len(pts) - 1, 2):
-                beat = float(pts[j]) / BLICK_PER_WHOLE * 4.0
+                beat = float(pts[j]) / BLICK_PER_QUARTER
                 raw_pts.append((tmap.sec(beat), float(pts[j + 1])))
             norm, rng = _normalize_curve(raw_pts, pname)
             if not norm:
@@ -286,8 +287,8 @@ def _parse_svp(path: Path) -> Project:
         sampled: list[float | None] = []
         spans = []
         for n in notes_raw:
-            onset_b = float(n.get("onset") or 0) / BLICK_PER_WHOLE * 4.0
-            dur_b = float(n.get("duration") or 0) / BLICK_PER_WHOLE * 4.0
+            onset_b = float(n.get("onset") or 0) / BLICK_PER_QUARTER
+            dur_b = float(n.get("duration") or 0) / BLICK_PER_QUARTER
             start = tmap.sec(onset_b)
             end = tmap.sec(onset_b + dur_b)
             if end <= start:
