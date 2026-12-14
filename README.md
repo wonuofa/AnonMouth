@@ -2,8 +2,10 @@
 
 > **当前版本：粘土版 v3.11（2026-12-14）** · 最新代码在 `main` 分支
 >
-> - **下载可执行版**：请到 [Releases](https://github.com/wonuofa/auto-lipsync/releases) 取**最新那一个**。
->   比它旧的（v1.0 / v2.0）是 Tk 旧界面，功能少很多，别下。
+> - **下载可执行版（Windows 64 位，免装 Python）**：
+>   [AutoLipSync_v3.11_win64.zip](https://github.com/wonuofa/auto-lipsync/releases/download/v3.11/AutoLipSync_v3.11_win64.zip)（63 MB）
+>   解压后双击 `自动配口型_粘土版.exe`。设置与素材会落在 exe 同目录，别放 `Program Files`。
+>   > 比它旧的 v1.0 / v2.0 是 Tk 旧界面，功能少很多，别下。
 > - **从源码跑（最新、推荐给会装 Python 的人）**：
 >   ```
 >   python -m venv .venv
@@ -11,7 +13,9 @@
 >   启动器_粘土版.bat
 >   ```
 > - **旧版归档**：Tk 界面最后一次快照在标签 `legacy-tk-v49`（分支 `legacy-tk`），
->   仅作回滚参考，不再维护。
+>   仅作回滚参考，不再维护；GitHub 上旧 Release 已标注「旧版」。
+> - **自己打包 exe**：`.venv\Scripts\python.exe build_clay_exe.py`
+>   （`--console` 可打带控制台的自测版）。
 
 输入 **MIDI（或音频）+ 人物立绘 PNG + 口型素材 PNG + 歌词**，脚本自动生成逐帧对口型动画，
 支持中文 / 日文 / 英文，输出 **MP4 / GIF / 透明 WebM / 透明 MOV / PNG 帧序列**。
