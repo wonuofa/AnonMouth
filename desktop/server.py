@@ -34,6 +34,8 @@ class DialogBridge:
 
     def __init__(self):
         self.q: "queue.Queue" = queue.Queue()
+        self.parent = None      # Tk 根窗口：对话框要挂它，否则会被 Edge 窗口压在后面
+        self.busy = False       # 同一时间只允许一个对话框，避免点两下排队卡死
 
     def ask(self, fn):
         ev = threading.Event()
@@ -51,12 +53,25 @@ class DialogBridge:
                 break
             try:
                 root.update_idletasks()
+                # 把对话框提到最前：Edge 的 --app 窗口经常把 Tk 对话框盖住，
+                # 用户看到的就是「点了没反应」
+                root.attributes("-topmost", True)
+                root.lift()
+                root.focus_force()
+                root.update()
                 box["v"] = fn()
             except Exception:
                 box["v"] = ""
             finally:
+                try:
+                    root.attributes("-topmost", False)
+                except Exception:
+                    pass
                 ev.set()
-        root.after(60, lambda: self.pump(root))
+        try:
+            root.after(60, lambda: self.pump(root))
+        except Exception:
+            pass        # 根窗口已销毁就别再排了，不然整条队列会永久停摆
 
 
 # ------------------------------------------------------------------ HTTP
@@ -290,14 +305,58 @@ def _open_window(url: str):
     return "browser"
 
 
+def _watchdog_should_exit(last: float, running: bool,
+                          idle_limit: float = 150.0, now: float | None = None) -> bool:
+    """没心跳太久、且没在渲染 → 才允许退出。"""
+    if not last:
+        return False
+    now = time.time() if now is None else now
+    return (now - last) > idle_limit and not running
+
+
+def _install_crash_log() -> None:
+    """未捕获异常写到 .logs/last_crash.txt（关掉控制台后没地方看报错）。"""
+    import traceback
+    try:
+        base = Path(api.ROOT) / ".logs"
+    except Exception:
+        base = Path.cwd() / ".logs"
+
+    def dump(kind: str, et, ev, tb) -> None:
+        try:
+            base.mkdir(parents=True, exist_ok=True)
+            with open(base / "last_crash.txt", "a", encoding="utf-8") as fh:
+                fh.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} {kind} ===\n")
+                fh.write("".join(traceback.format_exception(et, ev, tb)))
+        except Exception:
+            pass
+        try:
+            sys.__excepthook__(et, ev, tb)
+        except Exception:
+            pass
+
+    sys.excepthook = lambda et, ev, tb: dump("main", et, ev, tb)
+
+    def thook(args) -> None:
+        name = args.thread.name if args.thread else "?"
+        dump("thread:" + name, args.exc_type, args.exc_value, args.exc_traceback)
+
+    threading.excepthook = thook
+
+
 def main():
     api.PING = {"last": 0.0, "started": time.time()}
+    try:
+        _install_crash_log()
+    except Exception:
+        pass
     api.load_settings()
 
     import tkinter as tk
     root = tk.Tk()
     root.withdraw()
     bridge = DialogBridge()
+    bridge.parent = root
     api.DIALOG = bridge
     bridge.pump(root)
 
@@ -315,12 +374,22 @@ def main():
     how = _open_window(url)
     print(f"[粘土版] {url}  ({how})")
 
-    # 前端每 2 秒 ping；窗口关掉 20 秒没心跳就退出，避免留下孤儿进程
+    # 前端每 2 秒 ping；窗口关掉后没心跳就退出，避免留下孤儿进程。
+    # 注意：窗口在后台时浏览器会把定时器降频到一分钟一次，所以
+    # ① 超时放宽到 150 秒 ② 正在渲染/导出时绝不退出（否则渲染中途进程被杀，
+    # 界面就"卡住"了，半成品留在磁盘上）。
     def watchdog():
         while True:
             time.sleep(5)
             last = api.PING["last"]
-            if last and time.time() - last > 20:
+            if not last:
+                continue
+            try:
+                running = bool(api.JOB.get("running"))
+            except Exception:
+                running = False
+            if _watchdog_should_exit(last, running):
+                print(f"[粘土版] 前端 {int(time.time() - last)} 秒没有心跳，退出", flush=True)
                 httpd.shutdown()
                 os._exit(0)
 

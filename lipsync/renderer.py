@@ -16,6 +16,7 @@ import random
 import re
 import subprocess
 import sys
+import time
 from bisect import bisect_right
 from pathlib import Path
 
@@ -365,24 +366,79 @@ def _blink_windows(cfg: dict, duration: float) -> list[tuple[float, float]]:
     hi = eyes.get("blink_max_interval", 4.6)
     hold = eyes.get("blink_duration", 0.12)
 
+    # 发力闭眼：音高大幅上升且高音够久时，整段强制闭眼
+    fb = (cfg.get("character") or {}).get("force_blink") or {}
+    forced: list[tuple[float, float]] = []
+    if fb.get("enabled"):
+        forced = [(float(a), float(b)) for a, b in (fb.get("windows") or [])
+                  if float(b) > float(a)]
+    # 净空区：发力段前后 guard 秒内不放随机眨眼（否则会出现「刚要发力先眨一下」）
+    guard = max(0.0, float(fb.get("guard") or 0))
+    guard_zones = [(a - guard, b + guard) for a, b in forced] if (guard and forced) else []
+
     windows: list[tuple[float, float]] = []
-    if eyes.get("blink_random", True):
-        rng = random.Random()  # 不加种子：每次渲染都不一样
-        t = rng.uniform(lo, hi)
-        while t < duration:
-            windows.append((t, t + hold))
-            t += rng.uniform(lo, hi)
-    else:
-        period = max(0.2, (lo + hi) / 2)
-        t = period
-        while t < duration:
-            windows.append((t, t + hold))
-            t += period
-    return windows
+    if fb.get("keep_random", True):
+        if eyes.get("blink_random", True):
+            rng = random.Random()  # 不加种子：每次渲染都不一样
+            t = rng.uniform(lo, hi)
+            while t < duration:
+                windows.append((t, t + hold))
+                t += rng.uniform(lo, hi)
+        else:
+            period = max(0.2, (lo + hi) / 2)
+            t = period
+            while t < duration:
+                windows.append((t, t + hold))
+                t += period
+        if guard_zones:
+            windows = [(a, b) for a, b in windows
+                       if all(b <= z0 or a >= z1 for z0, z1 in guard_zones)]
+    windows.extend(forced)
+    if not windows:
+        return []
+    from .force_blink import merge_windows
+    return merge_windows(windows, gap=0.02)
 
 
 def _is_blinking(windows: list[tuple[float, float]], t: float) -> bool:
     return any(a <= t < b for a, b in windows)
+
+
+def apply_eye_overrides(windows, cfg: dict):
+    """手动眼睛覆盖（钢琴卷帘里按音符改的）。
+
+    closed：把区间并进眨眼窗口（强制闭眼）；
+    open：把区间从窗口里切掉（强制睁眼，优先于随机眨眼与发力闭眼）。
+    """
+    ovs = (cfg.get("character") or {}).get("eye_overrides") or []
+    if not ovs:
+        return list(windows or [])
+    from .force_blink import merge_windows
+
+    closed, opened = [], []
+    for o in ovs:
+        if not isinstance(o, dict):
+            continue
+        try:
+            a, b = float(o.get("start")), float(o.get("end"))
+        except (TypeError, ValueError):
+            continue
+        if b <= a:
+            continue
+        (closed if o.get("state") == "closed" else opened).append((a, b))
+    out = merge_windows(list(windows or []) + closed, gap=0.02)
+    for oa, ob in opened:
+        nxt = []
+        for a, b in out:
+            if ob <= a or oa >= b:
+                nxt.append((a, b))
+                continue
+            if a < oa:
+                nxt.append((a, oa))
+            if b > ob:
+                nxt.append((ob, b))
+        out = nxt
+    return [(a, b) for a, b in out if b > a]
 
 
 # ============================================================================
@@ -1171,16 +1227,111 @@ def _background_layer(cfg: dict, size: tuple[int, int]):
     return bg
 
 
+# ---------------------------------------------------------------- 只导出嘴
+# 交给 AE / 剪映 / PR 合成用：只出嘴这一层（透明），并且允许把项目里的
+# 每一项动画逐项关掉 —— 对方要自己做更专业的动画时，不该被我们的烘焙动作污染。
+MOUTH_EXPORT_EFFECTS = (
+    ("breath", "呼吸缩放"),
+    ("bounce", "说话弹跳（含挤压）"),
+    ("spin", "陀螺转 / 转身"),
+    ("keyframe", "双关键帧姿态"),
+    ("pulse", "音频响应"),
+    ("mod", "参数映射（力度/张力→动画）"),
+    ("vowel", "同元音变体（长音换口型）"),
+    ("mouth_base", "嘴部微调（大小/拉伸/旋转/镜像）"),
+)
+
+
+def apply_export_effects(cfg: dict, disable) -> dict:
+    """按导出面板里逐项关掉的效果，返回一份改过的 cfg（不动工程本身）。"""
+    from copy import deepcopy
+    cfg = deepcopy(cfg)
+    dis = {str(x) for x in (disable or ())}
+    if not dis:
+        return cfg
+    ch = cfg.setdefault("character", {})
+    if "breath" in dis:
+        ch.setdefault("breath", {})["enabled"] = False
+    if "bounce" in dis:
+        ch.setdefault("speech_bounce", {})["enabled"] = False
+    if "spin" in dis:
+        ch.setdefault("spin", {})["enabled"] = False
+    if "keyframe" in dis:
+        ch.setdefault("keyframe", {})["enabled"] = False
+    if "pulse" in dis:
+        ch.setdefault("audio_pulse", {})["enabled"] = False
+    if "mod" in dis:
+        cfg.setdefault("modulation", {})["enabled"] = False
+    if "vowel" in dis:
+        cfg.setdefault("timing", {}).setdefault("vowel_variant", {})["enabled"] = False
+    if "mouth_base" in dis:
+        m = cfg.setdefault("mouth", {})
+        m["scale"] = 1.0
+        m["stretch_x"] = 1.0
+        m["stretch_y"] = 1.0
+        m["rotation"] = 0.0
+        m["mirror"] = False
+        m["scales"] = {}
+    return cfg
+
+
+def mouth_crop_rect(cfg: dict, timeline, duration: float,
+                    blinks=None, samples: int = 48, pad: int = 14):
+    """整段时间里嘴部运动的最大外接矩形（含边距），用于裁切导出。"""
+    try:
+        assets = Assets(cfg)
+    except Exception:
+        return None
+    W = int(cfg["canvas"]["width"])
+    H = int(cfg["canvas"]["height"])
+    x0 = y0 = 10 ** 9
+    x1 = y1 = -(10 ** 9)
+    n = max(2, int(samples))
+    for i in range(n):
+        t = max(0.0, float(duration)) * i / (n - 1)
+        try:
+            _bg, sprites = plan_frame(assets, cfg, timeline, t, blinks or [])
+        except Exception:
+            continue
+        for spr in sprites:
+            key = str(spr[0])
+            if not key.startswith("mouth"):
+                continue
+            _k, _img, px, py, w, h = spr[0], spr[1], spr[2], spr[3], spr[4], spr[5]
+            x0 = min(x0, px - w / 2.0)
+            x1 = max(x1, px + w / 2.0)
+            y0 = min(y0, py - h / 2.0)
+            y1 = max(y1, py + h / 2.0)
+    if x0 > x1 or y0 > y1:
+        return None
+    x0 = max(0, int(x0 - pad))
+    y0 = max(0, int(y0 - pad))
+    x1 = min(W, int(x1 + pad) + 1)
+    y1 = min(H, int(y1 + pad) + 1)
+    # 偶数宽高：部分编码器要求
+    w = max(2, (x1 - x0) // 2 * 2)
+    h = max(2, (y1 - y0) // 2 * 2)
+    return (x0, y0, x0 + w, y0 + h)
+
+
 def compose_frame(
     assets: Assets,
     cfg: dict,
     timeline: Timeline,
     t: float,
     blinks: list[tuple[float, float]],
+    only_mouth: bool = False,
 ) -> Image.Image:
-    """CPU 后端：按 plan_frame 的方案用 Pillow 合成一帧（RGBA）。"""
+    """CPU 后端：按 plan_frame 的方案用 Pillow 合成一帧（RGBA）。
+
+    only_mouth=True 时只保留「嘴」这一层、背景留透明（供 AE/剪映合成）。
+    """
     canvas_cfg = cfg["canvas"]
     bg, sprites = plan_frame(assets, cfg, timeline, t, blinks)
+    if only_mouth:
+        sprites = [spr for spr in sprites
+                   if str(spr[0]).startswith("mouth")]
+        bg = None
     size = (canvas_cfg["width"], canvas_cfg["height"])
     _, heat_k = _heat_state(cfg, timeline, t)
     subpixel = bool((cfg.get("mouth") or {}).get("subpixel", True))
@@ -1273,6 +1424,8 @@ def render(
     progress_cb=None,
     cancel_cb=None,
     gpu: bool = False,
+    mouth_only: bool = False,
+    crop_mouth: bool = False,
 ) -> None:
     """渲染整条时间轴到文件。
 
@@ -1282,10 +1435,14 @@ def render(
     progress_cb: 可选回调 progress_cb(已完成帧数, 总帧数)。
     cancel_cb: 可选回调，返回 True 时中止渲染。
     gpu: True 时 mp4 走 GPU 管线（OpenGL 合成 + 显卡硬编），失败自动回退 CPU。
+    mouth_only: True 只渲染「嘴」这一层、背景透明（给 AE/剪映当合成素材）。
+    crop_mouth: 配合 mouth_only，把画面裁到嘴部最大外接矩形（体积小，位置见文件名）。
     """
     output_path = Path(output_path)
     ext = output_path.suffix.lower()
 
+    if mouth_only:
+        gpu = False          # GPU 管线没有「只画嘴」这条路径
     if gpu and ext == ".mp4" and not cfg["canvas"].get("background_path"):
         try:
             from .gpu_renderer import render_gpu
@@ -1297,11 +1454,26 @@ def render(
             print(f"[GPU] 不可用，回退 CPU 渲染：{exc}")
     fps = cfg["fps"]
     assets = Assets(cfg)
-    blinks = _blink_windows(cfg, duration)
+    blinks = apply_eye_overrides(_blink_windows(cfg, duration), cfg)
     total_frames = max(1, int(round(duration * fps)))
 
+    # 只导出嘴 + 裁切：先算出整段嘴部最大外接矩形（含边距）
+    crop = None
+    if mouth_only and crop_mouth:
+        crop = mouth_crop_rect(cfg, timeline, duration, blinks)
+        if crop:
+            print(f"[导出嘴] 裁切窗口 {crop[2] - crop[0]}x{crop[3] - crop[1]}"
+                  f" @ ({crop[0]},{crop[1]})")
+
+    def _compose(t: float) -> Image.Image:
+        fr = compose_frame(assets, cfg, timeline, t, blinks,
+                           only_mouth=bool(mouth_only))
+        if crop:
+            fr = fr.crop(crop)
+        return fr
+
     def _frame(i: int) -> Image.Image:
-        return compose_frame(assets, cfg, timeline, i / fps, blinks)
+        return _compose(i / fps)
 
     if cancel_cb and cancel_cb():
         raise RuntimeError("用户取消了渲染。")
@@ -1315,8 +1487,8 @@ def render(
         bg = cfg["canvas"].get("background")
         for i in range(total_frames):
             t = i / fps
-            fr = compose_frame(assets, cfg, timeline, t, blinks)
-            if not bg and not cfg["canvas"].get("background_path"):
+            fr = _compose(t)
+            if not mouth_only and not bg and not cfg["canvas"].get("background_path"):
                 base = Image.new("RGBA", fr.size, (255, 255, 255, 255))
                 base.alpha_composite(fr)
                 fr = base
@@ -1341,7 +1513,7 @@ def render(
         output_path.mkdir(parents=True, exist_ok=True)
         for i in range(total_frames):
             t = i / fps
-            fr = compose_frame(assets, cfg, timeline, t, blinks)
+            fr = _compose(t)
             fr.save(output_path / f"frame_{i + 1:06d}.png")
             if progress_cb:
                 progress_cb(i + 1, total_frames)
@@ -1358,12 +1530,20 @@ def render(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     # 开渲前检查输出盘剩余空间（避免渲到一半 ffmpeg 报 No space left）
     _codec = (cfg.get("video") or {}).get("mov_codec", "prores")
-    _need = estimate_output_bytes(cfg, duration, ext, _codec)
+    _size_cfg = cfg
+    if mouth_only and crop:
+        _size_cfg = dict(cfg)
+        _size_cfg["canvas"] = dict(cfg["canvas"],
+                                   width=crop[2] - crop[0],
+                                   height=crop[3] - crop[1])
+    _need = estimate_output_bytes(_size_cfg, duration, ext, _codec)
     _warn = check_disk_space(output_path, _need)
     if _warn:
         raise RuntimeError(_warn)
     W = cfg["canvas"]["width"]
     H = cfg["canvas"]["height"]
+    if crop:
+        W, H = crop[2] - crop[0], crop[3] - crop[1]
     exe = get_ffmpeg_exe()
 
     cmd = [
@@ -1439,8 +1619,8 @@ def render(
     try:
         for i in range(total_frames):
             t = i / fps
-            fr = compose_frame(assets, cfg, timeline, t, blinks)
-            if flatten_bg:
+            fr = _compose(t)
+            if flatten_bg and not mouth_only:
                 base = Image.new("RGBA", fr.size, flatten_bg)
                 base.alpha_composite(fr)
                 fr = base
@@ -1465,12 +1645,34 @@ def render(
         rc = proc.wait()
     except BaseException:
         try:
+            proc.stdin.close()      # 先关管道，ffmpeg 才有可能正常收尾
+        except Exception:
+            pass
+        try:
             proc.kill()
         except Exception:
             pass
+        # 等进程真正退出再删文件，否则 Windows 上文件还被 ffmpeg 占着
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+        # 取消 / 出错时容器文件只写了一半（moov 都没收尾，打不开），
+        # 留着只会被误当成成片，直接删掉（Windows 偶尔晚一点释放句柄，重试几次）。
+        if ext in (".mp4", ".webm", ".mov"):
+            for _ in range(6):
+                try:
+                    output_path.unlink(missing_ok=True)
+                    break
+                except OSError:
+                    time.sleep(0.15)
         raise
 
     if rc != 0:
+        try:
+            output_path.unlink(missing_ok=True)
+        except OSError:
+            pass
         raise RuntimeError(f"ffmpeg 编码失败:\n{err[-3000:]}")
 
     print(f"[完成] 视频已导出: {output_path}（{total_frames} 帧，{duration:.2f} 秒）")

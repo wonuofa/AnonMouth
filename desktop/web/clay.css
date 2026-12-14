@@ -56,7 +56,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .app {
   height: 100%;
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto 1fr auto auto;
   gap: 12px;
   padding: 14px 18px 16px;
   max-width: 1760px;
@@ -97,6 +97,21 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .status-pill.warn { background: var(--lemon); color: #7a5210; }
 .status-pill.bad { background: #ffd3d3; color: #993232; }
 
+/* 顶栏的「当前轨道」：只读信息 + 点击换轨道 */
+.track-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 16px; border: 0; border-radius: 999px;
+  font: inherit; font-size: 13px; font-weight: 800; color: #6b4a80;
+  background: linear-gradient(160deg, #fdf3fb, #f4e6f6);
+  box-shadow: inset 2px 2px 5px rgba(255, 255, 255, .85),
+              inset -2px -2px 5px rgba(124, 63, 160, .18);
+  cursor: pointer; max-width: 360px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.track-chip[hidden] { display: none; }
+.track-chip:hover { color: #55346b; filter: brightness(.985); }
+.track-chip:active { transform: translateY(1px); }
+
 /* ---------------- 工作区 ---------------- */
 
 .workspace {
@@ -104,11 +119,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
   grid-template-columns: clamp(330px, 25vw, 430px) minmax(0, 1fr);
   gap: 12px;
   min-height: 0;
+  overflow: hidden;   /* 卷帘拉高时，预览只收缩、不越界盖到卷帘上 */
 }
 
 .col { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .col-left { overflow-y: auto; padding-right: 6px; }
 .col-right { min-width: 0; }
+/* 左栏的卡片不许被压扁：卷帘拉高后工作区变矮，卡片要整体滚动，
+   而不是缩成只剩标题（以前会把参数区压成一条，看不到任何参数） */
+.col-left > .card { flex: 0 0 auto; }
 
 .col-left::-webkit-scrollbar { width: 10px; }
 .col-left::-webkit-scrollbar-thumb {
@@ -248,22 +267,34 @@ select.clay-input { appearance: none; cursor: pointer;
 .mma-ops { display: flex; gap: 6px; margin: 8px 0 6px; }
 .clay-switch.tiny { --w: 32px; --h: 18px; }
 .asset-row {
-  display: grid; grid-template-columns: 150px 1fr auto; align-items: center;
-  gap: 8px; padding: 4px 10px; border-radius: 14px;
+  display: grid; grid-template-columns: minmax(96px, 128px) minmax(0, 1fr) auto;
+  grid-template-areas: "k v ops";
+  align-items: center; gap: 6px 8px; padding: 5px 10px; border-radius: 14px;
   background: #fffafd;
   box-shadow: inset 2px 2px 6px rgba(255,255,255,.9),
              inset -2px -2px 6px rgba(124,63,88,.05);
   margin-bottom: 6px;
 }
-.asset-row .k { font-size: 11px; font-weight: 800; color: var(--text-soft);
+/* 按钮多（口型那行有「文件夹…/选择.../✕」）就让它单独占一行，别把行撑破 */
+.asset-row.ops2 {
+  grid-template-columns: minmax(96px, 128px) minmax(0, 1fr);
+  grid-template-areas: "k v" "ops ops";
+}
+.asset-row .k { grid-area: k; font-size: 11px; font-weight: 800; color: var(--text-soft);
   line-height: 1.35; }
 .asset-row .v {
+  grid-area: v;
   font-size: 11.5px; font-weight: 700; color: #5d8fa7;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   direction: ltr; text-align: left;
 }
 .asset-row .v.empty { color: #c4b2bc; font-weight: 400; direction: ltr; }
-.asset-row .ops { display: flex; gap: 6px; }
+.asset-row .ops {
+  grid-area: ops; display: flex; gap: 6px; flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.asset-row.ops2 .ops { justify-content: flex-start; }
+.asset-row .ops .clay-btn { padding: 4px 8px; font-size: 11.5px; }
 
 /* ---------------- 参数组 ---------------- */
 
@@ -304,7 +335,7 @@ select.clay-input { appearance: none; cursor: pointer;
   gap: 16px; flex: 1 1 auto; min-height: 0;
 }
 .preview-stage {
-  min-width: 0; min-height: 240px; overflow: hidden;
+  min-width: 0; min-height: 120px; overflow: hidden;
   display: flex; align-items: center; justify-content: center;
 }
 .preview-side {
@@ -410,7 +441,10 @@ body.dragging .card { box-shadow: 0 0 0 3px rgba(248,180,217,.5), var(--shadow-c
 
 /* ---------------- 时间轴 ---------------- */
 
-.timeline-card { display: flex; flex-direction: column; gap: 12px; flex: 0 0 auto; }
+.timeline-card {
+  display: flex; flex-direction: column; gap: 8px; flex: 0 0 auto;
+  position: relative;   /* 音符编辑浮层定位用 */
+}
 .strip {
   width: 100%; height: 72px; border-radius: 20px; cursor: pointer;
   background: #fbf6f8;
@@ -418,6 +452,67 @@ body.dragging .card { box-shadow: 0 0 0 3px rgba(248,180,217,.5), var(--shadow-c
              inset -4px -4px 8px rgba(255,255,255,.95);
   display: block;
 }
+.strip.roll { height: var(--roll-h, 300px); cursor: crosshair; }
+
+/* 卷帘高度拖拽把手（卡片顶部那条小横杠） */
+.roll-grip {
+  height: 12px; margin: -4px 0 -2px; cursor: ns-resize;
+  display: flex; align-items: center; justify-content: center;
+  touch-action: none; user-select: none;
+}
+.roll-grip::before {
+  content: ''; width: 52px; height: 5px; border-radius: 999px;
+  background: #e6d2dd;
+  box-shadow: inset 1px 1px 2px rgba(124,63,88,.18),
+             inset -1px -1px 2px rgba(255,255,255,.95);
+  transition: background .15s ease, width .15s ease;
+}
+.roll-grip:hover::before { background: #d6b6c7; width: 68px; }
+.roll-grip.dragging::before { background: #c79fb4; width: 80px; }
+
+/* 收起卷帘：画布和把手一起藏起来，头部那行还在（可以再展开） */
+.timeline-card.collapsed .strip.roll,
+.timeline-card.collapsed .roll-grip { display: none; }
+
+/* ---- 钢琴卷帘头部 ---- */
+.roll-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.roll-title { font-size: 13px; font-weight: 800; color: var(--text); white-space: nowrap; }
+.roll-hint {
+  font-size: 11px; color: var(--text-soft); flex: 1 1 260px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.roll-tools { display: flex; gap: 6px; }
+.roll-head .transport { margin-left: auto; }
+
+/* ---- 音符编辑浮层 ---- */
+.note-edit {
+  position: absolute; z-index: 40; min-width: 250px; max-width: 340px;
+  background: linear-gradient(160deg, #fff 0%, #fff7fb 100%);
+  border-radius: 18px; padding: 10px 12px; display: none;
+  box-shadow: 0 14px 34px rgba(124,63,88,.20),
+              inset 2px 2px 6px rgba(255,255,255,.9);
+  font-size: 12px;
+}
+.note-edit.on { display: block; }
+.note-edit .ne-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.note-edit .ne-head b { font-size: 12.5px; }
+.note-edit .ne-head .ne-meta { color: var(--text-soft); font-size: 11px; }
+.note-edit .ne-close {
+  margin-left: auto; border: 0; background: transparent; cursor: pointer;
+  font-size: 13px; color: #a08a97; padding: 2px 6px; border-radius: 8px;
+}
+.note-edit .ne-row { display: flex; align-items: center; gap: 7px; margin: 6px 0; }
+.note-edit .ne-k { width: 30px; flex: 0 0 30px; color: var(--text-soft); font-weight: 700; }
+.note-edit .ne-btns { display: flex; gap: 5px; flex-wrap: wrap; }
+.note-edit .ne-btns button {
+  border: 0; border-radius: 999px; padding: 5px 10px;
+  font-size: 11.5px; font-weight: 700; cursor: pointer;
+  background: #f6eef3; color: #8a6b7d;
+  box-shadow: inset 1px 1px 3px rgba(255,255,255,.9),
+              inset -1px -1px 3px rgba(124,63,88,.10);
+}
+.note-edit .ne-btns button.on { background: #f8b4d9; color: #6a2f50; }
+.note-edit .ne-btns button:hover { filter: brightness(.985); }
 .transport { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .transport .clay-btn { padding: 8px 12px; font-size: 13px; }
 .transport .time {
@@ -440,6 +535,14 @@ body.dragging .card { box-shadow: 0 0 0 3px rgba(248,180,217,.5), var(--shadow-c
   color: #5d8fa7; background: #fbf7f9; border-radius: 14px;
   padding: 9px 14px; box-shadow: var(--shadow-inset);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 底部只读的「当前输出格式」提示：选择只在右侧渲染高级区做 */
+.dock-row .fmt-hint {
+  flex: 0 0 auto; font-size: 12px; font-weight: 800; color: #9b7c8b;
+  background: #f7eef3; border-radius: 999px; padding: 8px 14px;
+  box-shadow: inset 2px 2px 4px rgba(124, 63, 88, .10),
+              inset -2px -2px 4px rgba(255, 255, 255, .92);
+  white-space: nowrap; cursor: default;
 }
 .progress {
   height: 12px; border-radius: 999px; background: #f3e6ed;
@@ -471,6 +574,7 @@ body.dragging .card { box-shadow: 0 0 0 3px rgba(248,180,217,.5), var(--shadow-c
   .brand h1 { font-size: 18px; }
   .dock { padding: 10px 16px; gap: 6px; }
   .strip { height: 64px; }
+  /* 卷帘高度由脚本按窗口大小夹紧，这里不再写死 */
   .card > h2 { margin-bottom: 10px; }
 }
 @media (max-width: 1400px) {
@@ -653,3 +757,49 @@ body.dragging .card { box-shadow: 0 0 0 3px rgba(248,180,217,.5), var(--shadow-c
   box-shadow: 0 3px 10px rgba(0, 0, 0, .35);
 }
 .cbox .cgrip:active { cursor: grabbing; }
+
+/* 字幕导出弹窗里的自选按钮 */
+.srt-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0; }
+.srt-row .k { font-size: 12px; font-weight: 700; color: var(--text-soft); min-width: 42px; }
+.srt-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.srt-btns button {
+  border: 0; border-radius: 999px; padding: 6px 12px;
+  font-size: 12px; font-weight: 700; cursor: pointer;
+  background: #f6eef3; color: #8a6b7d;
+  box-shadow: inset 1px 1px 3px rgba(255,255,255,.9),
+             inset -1px -1px 3px rgba(124,63,88,.10);
+}
+.srt-btns button.on { background: #f8b4d9; color: #6a2f50; }
+
+/* 导出字幕：轨道列表 */
+.srt-row-top { align-items: flex-start; }
+.srt-tracks {
+  flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px;
+  max-height: 236px; overflow-y: auto; padding-right: 4px;
+}
+.srt-tracks::-webkit-scrollbar { width: 8px; }
+.srt-tracks::-webkit-scrollbar-thumb {
+  background: #eccfdd; border-radius: 999px; border: 2px solid transparent; background-clip: content-box;
+}
+.srt-case { margin-top: 2px; color: #5d8fa7; font-weight: 700; }
+
+/* 导出嘴：效果清单 */
+.mouth-fx {
+  display: flex; flex-direction: column; gap: 5px; margin: 4px 0 6px;
+  max-height: 246px; overflow-y: auto; padding-right: 4px;
+}
+.mouth-fx::-webkit-scrollbar { width: 8px; }
+.mouth-fx::-webkit-scrollbar-thumb {
+  background: #eccfdd; border-radius: 999px; border: 2px solid transparent; background-clip: content-box;
+}
+.mouth-fx-row {
+  display: flex; align-items: center; gap: 12px; justify-content: space-between;
+  padding: 6px 10px; border-radius: 13px; background: #fffafd;
+  box-shadow: inset 2px 2px 5px rgba(255,255,255,.9),
+             inset -2px -2px 5px rgba(124,63,88,.05);
+}
+.mouth-fx-row.off { opacity: .55; }
+.mouth-fx-k { min-width: 0; }
+.mouth-fx-k .t { font-size: 12px; font-weight: 800; color: var(--text); }
+.mouth-fx-k .d { font-size: 10.5px; color: var(--text-soft); margin-top: 1px; }
+.mouth-out { color: #5d8fa7; font-weight: 700; }

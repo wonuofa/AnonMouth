@@ -72,6 +72,16 @@ SWAP_SHAPE_TAGS = ["a", "i", "u", "e", "o", "f", "th", "l"]
 AUDIO_EXTS = {".wav", ".mp3", ".m4a", ".flac", ".ogg", ".aac"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
+# 拖进软件的文件会被复制成「<13 位毫秒>_原名.png」（避免重名）。
+# 所有按文件名认素材的地方都要先去掉这个前缀，否则：
+#   mikuQ睁眼闭嘴 → 1797165588645_mikuQ睁眼闭嘴
+# 分组键变成每张一个，整图切换永远凑不齐一套口型。
+_UPLOAD_PREFIX_RE = re.compile(r"^\d{13}_")
+
+
+def strip_upload_prefix(name: str) -> str:
+    return _UPLOAD_PREFIX_RE.sub("", str(name or ""))
+
 # 红温模块总开关：False = 界面不显示、渲染强制关闭（代码保留，改回 True 即可恢复）
 ENABLE_HEAT_FEATURE = False
 
@@ -103,7 +113,7 @@ def detect_mouth_folder(folder: Path) -> dict[str, str]:
     for p in files:
         if not p.is_file() or p.suffix.lower() not in IMAGE_EXTS:
             continue
-        stem = p.stem.strip()
+        stem = strip_upload_prefix(p.stem.strip())
         # 中文闭嘴：闭嘴 / 闭口 / 闭
         if stem in ("闭嘴", "闭口", "闭"):
             groups.setdefault("closed", {}).setdefault(1, str(p))
@@ -137,7 +147,7 @@ def detect_swap_variants(folder: Path, stem: str = "character") -> dict[str, str
     for p in files:
         if not p.is_file() or p.suffix.lower() not in IMAGE_EXTS:
             continue
-        m = pat.match(p.stem)
+        m = pat.match(strip_upload_prefix(p.stem))
         if not m:
             continue
         tag, num = m.group(1).lower(), m.group(2)
@@ -168,6 +178,7 @@ def parse_image_tags(stem: str) -> tuple[str | None, str | None, str]:
     口型：A/I/U/E/O/F/L/TH/closed / "OPEN"（裸张嘴，元音通用）/ None；
           带数字后缀表示同元音变体，如 "teto睁眼张嘴a2" → "A2"。
     """
+    stem = strip_upload_prefix(stem)   # 拖进来的图带上传时间戳，先去掉再认
     eye = None
     m = _EYE_TAG_RE.search(stem)
     if m:
@@ -351,7 +362,8 @@ def scan_project_folder(folder) -> dict:
     if audios:
         # 优先选与 MIDI 同名的音频（song.mid → song.wav）
         midi_stem = Path(spec["midi"]).stem if spec["midi"] else None
-        same = [p for p in audios if p.stem == midi_stem]
+        same = [p for p in audios
+                if strip_upload_prefix(p.stem) == strip_upload_prefix(midi_stem or "")]
         spec["audio"] = str((same or audios)[0])
     return spec
 
@@ -806,6 +818,15 @@ def apply_advanced(cfg: dict, adv: dict, factor: float) -> None:
     cfg["eyes"]["blink_max_interval"] = max(bmin + 0.1, bmax)
     cfg["eyes"]["blink_duration"] = _num(adv.get("blink_dur"), 0.12, float, 0.02, 1.0)
 
+    # ---- 发力闭眼（音高上升 + 高音持续）----
+    # 时间窗口由 prepare_timeline 按音符算，这里只放开关与「其它时间还眨不眨眼」。
+    fb = cfg["character"].setdefault("force_blink", {})
+    fb["enabled"] = bool(adv.get("fb_enabled", False))
+    fb["keep_random"] = bool(adv.get("fb_keep_random", True))
+    # 净空区：发力闭眼前后这么多秒内不要随机眨眼（免得两下眨眼撞在一起）
+    fb["guard"] = _num(adv.get("fb_guard"), 1.0, float, 0, 6)
+    fb.setdefault("windows", [])
+
     # ---- 口型时序 ----
     cfg["timing"]["consonant_lead"] = _num(adv.get("cons_lead"), 0.07, float, 0, 0.5)
     cfg["timing"]["glide_lead"] = _num(adv.get("glide_lead"), 0.09, float, 0, 0.5)
@@ -1202,7 +1223,7 @@ class _QueueWriter(io.TextIOBase):
 
 
 def run_pipeline(spec: dict, anchor, language, output: str, msg_q: queue.Queue,
-                 cancel_event: threading.Event) -> None:
+                 cancel_event: threading.Event, export: dict | None = None) -> None:
     """后台线程：解析 → G2P → 时间轴 → 渲染。"""
 
     def log(text):
@@ -1211,8 +1232,12 @@ def run_pipeline(spec: dict, anchor, language, output: str, msg_q: queue.Queue,
     try:
         with contextlib.redirect_stdout(_QueueWriter(msg_q)):
             _run_pipeline_inner(spec, anchor, language, output, msg_q,
-                                cancel_event, log)
+                                cancel_event, log, export=export)
     except Exception as exc:
+        # 用户主动取消不是错误：别把取消也写成"渲染失败 + 一大段堆栈"
+        if cancel_event.is_set():
+            msg_q.put(("cancelled", None))
+            return
         # 完整堆栈写进日志框（双击启动的 pythonw 没有控制台，否则会丢）
         msg_q.put(("log", "—— 错误详情（反馈问题时请复制这段）——"))
         for line in traceback.format_exc().rstrip().splitlines():
@@ -1307,6 +1332,25 @@ def prepare_timeline(spec, anchor, language, log=lambda s: None):
         else:
             phrased.append(PhrasedSyllable(sy, text_to_morae(sy.text, language)))
 
+    # ---- 发力闭眼：按（校准后的）音高序列算闭眼区间 ----
+    fb = cfg["character"].setdefault("force_blink", {})
+    fb["windows"] = []
+    if fb.get("enabled"):
+        from lipsync.force_blink import detect_windows
+        fb["windows"] = detect_windows(
+            syllables,
+            rise=_num(adv.get("fb_rise"), 7.0, float, 0.5, 24),
+            hold=_num(adv.get("fb_hold"), 0.5, float, 0.05, 10),
+            lookback=_num(adv.get("fb_lookback"), 1.5, float, 0.1, 10),
+            lead=_num(adv.get("fb_lead"), 0.04, float, 0, 1),
+            release=_num(adv.get("fb_release"), 0.15, float, 0, 2),
+            max_len=_num(adv.get("fb_max"), 4.0, float, 0.2, 30),
+            min_pitch=_num(adv.get("fb_min_pitch"), 0, int, 0, 127),
+        )
+        total = sum(b - a for a, b in fb["windows"])
+        log(f"发力闭眼：{len(fb['windows'])} 段，共 {total:.1f} 秒"
+            + ("" if fb["windows"] else "（可以调小「至少上升」或「高音至少持续」）"))
+
     tail = cfg["timing"]["tail_seconds"]
     if spec.get("audio"):
         duration = get_media_duration(spec["audio"]) + tail
@@ -1350,9 +1394,30 @@ def suggest_breath_min_gap(timeline, bridge: float, lead: float,
 
 
 def _run_pipeline_inner(spec, anchor, language, output, msg_q,
-                        cancel_event, log) -> None:
+                        cancel_event, log, export=None) -> None:
+    # render() 会把「没有扩展名的路径」当作「导出 PNG 帧序列到该目录」，
+    # 输出路径没后缀时必须先拦住，否则选了 MOV 却得到一堆 frame_000001.png。
+    if not Path(str(output)).suffix:
+        raise RuntimeError(
+            f"输出路径缺少扩展名：{output}（用「另存为」指定一个 .mp4 / .mov 文件）")
+    export = dict(export or {})
+    disable = list(export.get("disable") or [])
+    if "overrides" in disable:
+        spec = dict(spec)
+        spec["overrides"] = None
+        disable = [d for d in disable if d != "overrides"]
+        log("导出设置：忽略音符级覆盖")
     cfg, _syl, timeline, duration = prepare_timeline(
         spec, anchor, language, log=log)
+    if disable:
+        from lipsync.renderer import apply_export_effects, MOUTH_EXPORT_EFFECTS
+        cfg = apply_export_effects(cfg, disable)
+        labels = {k: v for k, v in MOUTH_EXPORT_EFFECTS}
+        log("导出设置：关闭了 " + "、".join(labels.get(d, d) for d in disable))
+    if export.get("mouth_only"):
+        log("导出模式：只导出嘴（透明），不含立绘与背景")
+    if export.get("codec"):
+        cfg.setdefault("video", {})["mov_codec"] = export["codec"]
 
     msg_q.put(("progress_det", None))   # 解析完成，进度条切回确定模式
     msg_q.put(("status", "正在渲染帧..."))
@@ -1367,6 +1432,8 @@ def _run_pipeline_inner(spec, anchor, language, output, msg_q,
         progress_cb=progress_cb,
         cancel_cb=cancel_event.is_set,
         gpu=bool((spec.get("advanced") or {}).get("gpu")),
+        mouth_only=bool(export.get("mouth_only")),
+        crop_mouth=bool(export.get("crop")),
     )
     if cancel_event.is_set():
         msg_q.put(("cancelled", None))

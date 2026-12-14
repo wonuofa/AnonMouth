@@ -26,6 +26,7 @@ STATE: dict = {
     "format": "MP4 视频 (.mp4)",
     "keyframe": {"a": None, "b": None},
     "overrides": [],
+    "eye_overrides": [],
     "output": "",
     "anchor": None,
 }
@@ -108,7 +109,9 @@ def load_settings():
     STATE["format"] = data.get("format") or "MP4 视频 (.mp4)"
     STATE["keyframe"] = data.get("keyframe") or {"a": None, "b": None}
     STATE["overrides"] = data.get("overrides") or []
+    STATE["eye_overrides"] = data.get("eye_overrides") or []
     STATE["anchor"] = data.get("anchor") or None
+    _sync_mov_codec()   # 老设置里 mov_codec 可能停在 prores，按当前格式对齐
 
 
 def save_settings():
@@ -120,6 +123,7 @@ def save_settings():
         "spec": STATE["spec"],
         "keyframe": STATE["keyframe"],
         "overrides": STATE["overrides"],
+        "eye_overrides": STATE["eye_overrides"],
         "anchor": STATE["anchor"],
     }
     try:
@@ -140,7 +144,8 @@ def pick(kind: str):
     """调系统文件对话框。返回路径或空串。"""
     from tkinter import filedialog
     if DIALOG is None:
-        return ""
+        return {"ok": False, "path": "",
+                "error": "对话框没准备好（Tk 主循环没起来），先用「① 项目文件夹」试试"}
     pairs = {
         "folder": (("选择项目文件夹", ""),),
         "character": (("立绘图片", "*.png *.jpg *.jpeg *.webp *.bmp"),),
@@ -149,6 +154,7 @@ def pick(kind: str):
                   "*.mid *.midi *.svp *.vpr *.vsqx *.vsq *.ust *.ustx"),),
         "audio": (("音频", "*.wav *.mp3 *.flac *.ogg *.m4a"),),
         "subtitle": (("字幕 / 歌词", "*.srt *.vtt *.lrc"),),
+        "subtitle_out": (("SRT 字幕", "*.srt"),),
         "output": (("输出文件", "*.mp4 *.mov *.webm *.gif"),),
         "project": (("沃の发工程 (*.wtf)", "*.wtf"),
                     ("旧版工程 (*.json)", "*.json"),
@@ -160,14 +166,52 @@ def pick(kind: str):
         "preset": (("预设文件", "*.json"),),
     }
     types = pairs.get(kind, (("所有文件", "*.*"),))
+    # 对话框要挂到 Tk 根窗口上：Edge 的 --app 窗口会把无父窗口的对话框压在后面
+    par = getattr(DIALOG, "parent", None)
+    common = {"parent": par} if par is not None else {}
     if kind == "folder":
-        path = DIALOG.ask(lambda: filedialog.askdirectory(title="选择项目文件夹"))
+        path = DIALOG.ask(lambda: filedialog.askdirectory(
+            title="选择项目文件夹", **common))
+    elif kind in ("output", "project_save", "subtitle_out"):
+        kw = _save_dialog_args(kind, types)
+        kw.update(common)
+        path = DIALOG.ask(lambda kw=kw: filedialog.asksaveasfilename(**kw))
     else:
-        save = kind in ("output", "project_save")
-        path = DIALOG.ask(lambda: (filedialog.asksaveasfilename if save
-                                   else filedialog.askopenfilename)(
-            title="选择文件", filetypes=list(types)))
+        path = DIALOG.ask(lambda: filedialog.askopenfilename(
+            title="选择文件", filetypes=list(types), **common))
     return {"ok": bool(path), "path": path or ""}
+
+
+def _save_dialog_args(kind: str, types) -> dict:
+    """「另存为」对话框的默认值：文件名预填、后缀自动补。
+
+    以前对话框是空的：文件名要自己敲，忘了写后缀又会被当成"目录"去导 PNG 序列帧。
+    现在打开时文件名框里就是 `<音频名>_对口型.mov`，用户只要挑个文件夹点保存；
+    就算他把名字改成不带后缀，Tk 的 defaultextension 和后端 _fix_output_ext 也会补上。
+    """
+    if kind == "output":
+        cur = Path(auto_output())
+        ext = cur.suffix or _fmt_ext()
+    elif kind == "subtitle_out":
+        cur = Path(auto_output()).with_suffix(".srt")
+        ext = ".srt"
+    else:
+        base = STATE["spec"].get("audio") or STATE["spec"].get("midi") \
+            or STATE["spec"].get("character") or str(ROOT)
+        cur = Path(str(base)).with_name((_output_stem() or "成片") + PROJECT_EXT)
+        ext = PROJECT_EXT
+    kw = {"title": "另存为", "filetypes": list(types),
+          "initialfile": cur.name, "defaultextension": ext}
+    parent = cur.parent
+    # 默认输出在 .uploads（拖进来的素材会被复制到那儿）——另存为不该默认钻进去，
+    # 手动指定过路径就用那次的目录，否则落到桌面。
+    if parent == UPLOADS or UPLOADS in parent.parents:
+        desk = Path.home() / "Desktop"
+        if desk.is_dir():
+            parent = desk
+    if parent.is_dir():
+        kw["initialdir"] = str(parent)
+    return kw
 
 
 def scan(folder: str):
@@ -177,8 +221,19 @@ def scan(folder: str):
         return {"ok": False, "error": "没有选择文件夹"}
     folder = str(_P(folder))
     found = scan_project_folder(_P(folder))
-    missing = [k for k in ("character", "mouth", "midi") if not found.get(k)]
-    STATE["spec"].update(found)
+    # 模式/口型组是这次扫描的结论，永远以新文件夹为准（否则旧的整图素材会残留）
+    for k in ("mode", "full_shapes", "closed_eye_shapes"):
+        if k in found:
+            STATE["spec"][k] = found[k]
+    # 素材路径：扫到才覆盖，没扫到就保留原来的。
+    # 以前这里是整份 update(found)：拿一个只有立绘的文件夹去试整图切换，
+    # 会把已经配好的乐谱/音频清成 None → 掉进演示模式、开始生成变灰，
+    # 看起来就是「整图切换不能用」。
+    for k in ("character", "mouth", "midi", "audio", "subtitle", "blink", "eyes"):
+        v = found.get(k)
+        if v:
+            STATE["spec"][k] = v
+    missing = [k for k in ("character", "mouth", "midi") if not STATE["spec"].get(k)]
     STATE["anchor"] = None
     STATE["output"] = ""
     _invalidate()
@@ -199,8 +254,12 @@ _MOUTH_STEM = _re.compile(r"^(a|i|u|e|o|closed|闭嘴|闭口)[0-9]*$", _re.IGNOR
 
 
 def _is_mouth_part(path) -> bool:
-    """a1.png / E2.png / 闭嘴.png 这类是嘴零件，不该占立绘槽位。"""
-    return bool(_MOUTH_STEM.match(Path(str(path)).stem))
+    """a1.png / E2.png / 闭嘴.png 这类是嘴零件，不该占立绘槽位。
+
+    拖进来的文件带 13 位上传时间戳前缀，认之前先去掉。
+    """
+    stem = _re.sub(r"^\d{13}_", "", Path(str(path)).stem)
+    return bool(_MOUTH_STEM.match(stem))
 
 
 def _is_preview_frame(path) -> bool:
@@ -210,22 +269,110 @@ def _is_preview_frame(path) -> bool:
         and p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".bmp")
 
 
+def _mouth_pool() -> Path:
+    """拖进来的每张嘴都收进这个固定子目录。
+
+    浏览器上传是把文件复制进 .uploads 的（带时间戳），如果每张都直接落在
+    .uploads 根目录，就会和立绘、别的角色的整套整图混在一起 —— 口型只会
+    认出零散两三张。统一收进 .uploads/口型/ 之后，拖一张认一张，互不干扰。
+    """
+    pool = UPLOADS / "口型"
+    pool.mkdir(parents=True, exist_ok=True)
+    return pool
+
+
+def _is_mouth_stem(stem: str) -> bool:
+    from gui import strip_upload_prefix
+    import re as _re
+    s = strip_upload_prefix(str(stem)).strip()
+    return bool(_re.match(r"^(a|i|u|e|o|closed)(\d*)$", s, _re.IGNORECASE)) \
+        or s in ("闭嘴", "闭口", "闭")
+
+
+def _consolidate_mouth_part(path) -> Path:
+    """把一张嘴零件挪进 .uploads/口型/；顺便把根目录里漏下的同类型文件也收进去。"""
+    from gui import strip_upload_prefix
+    pool = _mouth_pool()
+    src = Path(str(path))
+    name = strip_upload_prefix(src.stem).strip()
+    dest = (pool / name).with_suffix(src.suffix.lower())
+    # 先处理这一张（它自己也在 .uploads 根目录里，别在批量整理时被当成"别人的"）
+    if src.exists() and src.parent != pool:
+        try:
+            src.replace(dest)
+        except OSError:
+            dest = src
+    elif not dest.exists():
+        dest = src
+    # 把以前散落在根目录的嘴零件一起收进来，免得下次又混进立绘堆里
+    try:
+        for p in UPLOADS.iterdir():
+            if not p.is_file() or p.parent == pool or not _is_mouth_stem(p.stem):
+                continue
+            d = (pool / strip_upload_prefix(p.stem).strip()).with_suffix(p.suffix.lower())
+            if p == dest:
+                continue
+            try:
+                p.replace(d)
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return dest
+
+
+def _mouth_for_folder(folder) -> str | None:
+    """给「刚换上的立绘」找一个能用的口型目录：先看它自己那层，再看口型池。"""
+    try:
+        from gui import detect_mouth_folder
+        f = Path(str(folder))
+        mouths = detect_mouth_folder(f)
+        if sum(1 for k in mouths if k[:1] in "AIUEO") >= 3:
+            return str(f)
+        pool = UPLOADS / "口型"
+        if pool.is_dir():
+            pm = detect_mouth_folder(pool)
+            if sum(1 for k in pm if k[:1] in "AIUEO") >= 2:
+                return str(pool)
+    except Exception:
+        pass
+    return None
+
+
 def apply_group(path: str):
     """选了一张立绘 → 自动补齐整组（中文命名 / 标准命名都认）。"""
     from gui import group_from_file
     if _is_preview_frame(path):
         return {"ok": False, "error": "这是预览画面，不是素材文件"}
     if _is_mouth_part(path):
-        # 单独拖进来一张嘴：只登记它所在的文件夹，绝不碰立绘
-        STATE["spec"]["mouth"] = str(Path(path).parent)
+        # 单独拖进来一张嘴：收进固定口型目录，模式顺手切回贴嘴
+        dest = _consolidate_mouth_part(path)
+        patch = {"mouth": str(dest.parent)}
+        if STATE["spec"].get("mode") == "swap":
+            patch.update({"mode": "overlay", "full_shapes": None,
+                          "closed_eye_shapes": None})
+        STATE["spec"].update(patch)
         _invalidate()
+        shapes = len(_mouth_shapes_in(dest.parent))
         return {"ok": True, "spec": STATE["spec"], "grouped": False,
-                "mouth_only": True}
+                "mouth_only": True, "mouth_count": shapes}
+
     g = group_from_file(path)
     if not g:
-        STATE["spec"]["character"] = path
+        # 没有配成套的整图：这就是一张普通立绘，必须退回贴嘴模式。
+        # 以前只改 character、没清 full_shapes，整图切换的旧角色会继续生效，
+        # 表现就是「立绘锁死，换不了」。
+        folder = Path(path).parent
+        patch = {"character": path, "mode": "overlay",
+                 "full_shapes": None, "closed_eye_shapes": None}
+        # 同目录有口型就一起配上；没有就看之前攒下来的「口型」池
+        m = _mouth_for_folder(folder)
+        if m:
+            patch["mouth"] = m
+        STATE["spec"].update(patch)
         _invalidate()
-        return {"ok": True, "spec": STATE["spec"], "grouped": False}
+        return {"ok": True, "spec": STATE["spec"], "grouped": False,
+                "single": True}
     STATE["spec"].update({
         "character": g["character"], "mode": "swap",
         "full_shapes": g["full_shapes"],
@@ -234,6 +381,14 @@ def apply_group(path: str):
     })
     _invalidate()
     return {"ok": True, "spec": STATE["spec"], "grouped": True}
+
+
+def _mouth_shapes_in(folder) -> dict:
+    try:
+        from gui import detect_mouth_folder
+        return detect_mouth_folder(Path(str(folder)))
+    except Exception:
+        return {}
 
 
 def autopair(kind: str, path: str):
@@ -268,7 +423,21 @@ def autopair(kind: str, path: str):
 
 
 def set_spec(patch: dict):
-    for k, v in (patch or {}).items():
+    patch = dict(patch or {})
+    if "character" in patch and "mode" not in patch:
+        new, old = patch.get("character"), STATE["spec"].get("character")
+        if new and str(new) != str(old):
+            # 换立绘 = 换角色：整套整图切换素材属于上一个角色，必须一起清掉
+            patch["mode"] = "overlay"
+            patch["full_shapes"] = None
+            patch["closed_eye_shapes"] = None
+            # 新角色同目录如果有 a/i/u/e/o 小图，口型一起换过来（旧的多半对不上）；
+            # 没有就用之前攒下来的「口型」池，避免换完立绘掉进"没有口型素材"
+            if "mouth" not in patch:
+                m = _mouth_for_folder(Path(str(new)).parent)
+                if m:
+                    patch["mouth"] = m
+    for k, v in patch.items():
         if k == "mouth" and v and Path(v).is_file():
             # 贴嘴模式要的是「口型文件夹」，传单张图的话自动换成它的目录
             v = str(Path(v).parent)
@@ -290,7 +459,8 @@ def _check_files(spec: dict) -> tuple[list[str], list[str]]:
 
 def set_adv(patch: dict):
     STATE["advanced"].update({k: v for k, v in (patch or {}).items()})
-    return {"ok": True}
+    # 回传合并后的完整参数：前端拿它刷新自己的副本，避免一直用旧快照覆盖后端
+    return {"ok": True, "advanced": STATE["advanced"]}
 
 
 # ---------------------------------------------------------------- 构建
@@ -298,7 +468,7 @@ def set_adv(patch: dict):
 def _signature():
     return json.dumps({"spec": STATE["spec"], "adv": STATE["advanced"],
                        "lang": STATE["language"], "kf": STATE["keyframe"],
-                       "ov": STATE["overrides"]}, sort_keys=True,
+                       "ov": STATE["overrides"], "eov": STATE["eye_overrides"]}, sort_keys=True,
                       ensure_ascii=False)
 
 
@@ -315,7 +485,41 @@ def _base_signature() -> str:
     """不含帧覆盖的签名：只有素材/参数变了才需要重跑解析。"""
     d = json.loads(_signature())
     d.pop("ov", None)
+    d.pop("eov", None)
     return json.dumps(d, sort_keys=True, ensure_ascii=False)
+
+
+def _fix_stale_swap(spec: dict) -> bool:
+    """整图切换的素材和当前立绘不是同一个角色时，退回贴嘴模式。
+
+    典型坏状态：先导入一整套 xxx（swap），再拖一张单张立绘进来 ——
+    旧代码只换了 character 没清 full_shapes，渲染继续用旧角色的整图，
+    用户看到的就是「立绘锁死，换了新图也不变」。
+    """
+    if spec.get("mode") != "swap":
+        return False
+    shapes = spec.get("full_shapes") or {}
+    ch = spec.get("character")
+    if not shapes or not ch:
+        return False
+    # 立绘本身就是这套整图里的一张 → 肯定没坏，别动
+    vals = {str(v) for v in shapes.values() if v}
+    vals |= {str(v) for v in (spec.get("closed_eye_shapes") or {}).values() if v}
+    if str(ch) in vals:
+        return False
+    try:
+        from gui import parse_image_tags
+        key_ch = parse_image_tags(Path(str(ch)).stem)[2]
+        sample = next((v for v in shapes.values() if v), None)
+        key_g = parse_image_tags(Path(str(sample)).stem)[2] if sample else None
+    except Exception:
+        return False
+    if not key_ch or not key_g or key_ch == key_g:
+        return False
+    patch = {"mode": "overlay", "full_shapes": None, "closed_eye_shapes": None}
+    spec.update(patch)
+    STATE["spec"].update(patch)
+    return True
 
 
 def build(force: bool = False):
@@ -325,6 +529,7 @@ def build(force: bool = False):
     点覆盖按钮不会卡一两秒。
     """
     from gui import prepare_timeline
+    _fix_stale_swap(STATE["spec"])
     base_sig = _base_signature()
     if force or BASE["sig"] != base_sig or BASE["cfg"] is None:
         spec = copy.deepcopy(STATE["spec"])
@@ -354,7 +559,6 @@ def build(force: bool = False):
             return {"error": "「" + Path(str(spec.get("character"))).name +
                              "」那一组里没有口型零件：贴嘴模式需要 a/i/u/e/o 小图，"
                              "整图切换需要 character_a.png 这类完整立绘"}
-        _heal_mouth(spec)
         spec["advanced"] = _adv_with_drag()
         anchor = (STATE["anchor"] or STATE["keyframe"].get("anchor")
                   or _sidecar_anchor(spec))
@@ -376,6 +580,7 @@ def build(force: bool = False):
                     base=timeline, duration=duration)
         PREVIEW.update(cfg=None, assets=None, width=0)
     cfg = BASE["cfg"]
+    cfg.setdefault("character", {})["eye_overrides"] = _norm_eye_overrides()
     timeline = _apply_overrides(BASE["base"], cfg)
     BUILT.update(cfg=cfg, timeline=timeline, syllables=BASE["syllables"],
                  duration=BASE["duration"], signature=_signature())
@@ -467,6 +672,33 @@ def suggest():
                 out["pitch_name"] = _note_name(pc["center"])
     except Exception:
         pass
+    # 发力闭眼建议：按这首歌的音高跳进分布，挑一组「段数不太多、总时长占比合适」的参数
+    try:
+        syl = b.get("syllables") or []
+        dur = float(b.get("duration") or 0)
+        if syl and dur > 5:
+            from lipsync.force_blink import detect_windows
+            best = None
+            for rise in (6, 7, 8, 9, 10, 11, 12):
+                for hold in (0.35, 0.45, 0.6, 0.8, 1.0):
+                    w = detect_windows(syl, rise=rise, hold=hold)
+                    n = len(w)
+                    if n == 0:
+                        continue
+                    sec = sum(e - s for s, e in w)
+                    ratio = sec / dur
+                    # 目标：全曲约 6~10 段、闭眼总时长占 8%~14%；阈值太低要罚分
+                    score = (abs(n - 8) / 8.0) + abs(ratio - 0.11) * 8.0 \
+                        + max(0, 7 - rise) * 0.8
+                    if best is None or score < best[0]:
+                        best = (score, rise, hold, n, sec)
+            if best:
+                out["fb_rise"] = best[1]
+                out["fb_hold"] = best[2]
+                out["fb_count"] = best[3]
+                out["fb_seconds"] = round(best[4], 1)
+    except Exception:
+        pass
     return out
 
 
@@ -509,10 +741,43 @@ def meta():
         "mouth": {"scale": cfg["mouth"].get("scale", 0.9),
                   "rotation": cfg["mouth"].get("rotation", 0.0)},
         "mode": STATE["spec"].get("mode", "overlay"),
+        # 后端可能自愈过素材（贴嘴→整图切换），把最新 spec 带回去给前端对齐
+        "spec": STATE["spec"],
+        "force_blink": _force_blink_info(cfg),
+        "notes": _note_list(b.get("syllables")),
+        "eye_overrides": _norm_eye_overrides(),
         "demo": BASE["sig"] == "__demo__",
         "tracks": _track_list(),
         "track_index": int(STATE["spec"].get("midi_track") or 0),
     }
+
+
+def _note_list(syl) -> list:
+    """钢琴卷帘用的音符表：[[start, end, MIDI 音高, 歌词], ...]。"""
+    out = []
+    for s in syl or []:
+        try:
+            a = float(getattr(s, "start", 0.0) or 0.0)
+            b_ = float(getattr(s, "end", a) or a)
+            p = int(getattr(s, "note", 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        if b_ <= a:
+            continue
+        out.append([round(a, 3), round(b_, 3), p, getattr(s, "text", "") or ""])
+    return out
+
+
+def _force_blink_info(cfg) -> dict:
+    """发力闭眼的摘要，给前端显示「找到几段」用。"""
+    fb = (cfg.get("character") or {}).get("force_blink") or {}
+    wins = [(float(a), float(b)) for a, b in (fb.get("windows") or [])]
+    return {"enabled": bool(fb.get("enabled")),
+            "count": len(wins),
+            "seconds": round(sum(b - a for a, b in wins), 1),
+            "first": round(wins[0][0], 1) if wins else None,
+            # 卷帘上要把发力段画出来，给到精确区间
+            "windows": [[round(a, 2), round(b, 2)] for a, b in wins]}
 
 
 def _shape_warnings(cfg):
@@ -524,6 +789,17 @@ def _shape_warnings(cfg):
     elif not vowels:
         out.append(f"口型素材只有 {len(shapes)} 个（{'、'.join(list(shapes)[:4])}），"
                    "没有 a/i/u/e/o，嘴不会动")
+    elif len(vowels) < 3:
+        out.append(f"口型只认出 {len(vowels)} 个（{'、'.join(vowels)}），嘴基本不动："
+                   "点「口型」那一行的「文件夹…」直接选装 a/i/u/e/o 的那个文件夹")
+    fb = (cfg.get("character") or {}).get("force_blink") or {}
+    if fb.get("enabled"):
+        has_closed = (bool((cfg.get("mouth") or {}).get("closed_eye_shapes"))
+                      or bool((cfg.get("character") or {}).get("blink_path"))
+                      or bool((cfg.get("eyes") or {}).get("closed_path")))
+        if not has_closed:
+            out.append("发力闭眼：没有闭眼素材，这段不会真的闭眼"
+                       "（整图切换要有闭眼组，贴嘴模式要有闭眼立绘）")
     return out
 
 
@@ -622,13 +898,55 @@ def _heal_mouth(spec: dict) -> bool:
     """口型素材认不出时，试着从立绘所在目录里再找一遍（常见：拖了单张立绘进来）。"""
     if spec.get("mode") != "overlay":
         return False
+    # 当前口型文件夹已经有一套像样的（≥2 个元音）就绝不再动 ——
+    # 以前这里会把用户明确选好的「口型」目录顶回立绘所在目录
+    if _folder_has_vowels(spec.get("mouth")):
+        return False
+    folder = Path(str(spec.get("character") or "")).parent
+    if not folder.is_dir():
+        return False
+    # 先试「整图切换」：目录里其实有一整套 xxx睁眼闭嘴 + xxx睁眼张嘴A/E/I/O/U，
+    # 只是当前停在贴嘴模式（拖进来时被上传时间戳拆散过组）。
+    try:
+        from gui import detect_flex_groups
+        from gui import parse_image_tags
+        key_cur = parse_image_tags(Path(str(spec.get("character") or "")).stem)[2] \
+            if spec.get("character") else None
+        best = None
+        for key, g in detect_flex_groups(folder).items():
+            shapes = g.get("full_shapes") or {}
+            # 只认「当前立绘这一家」的整图：同目录里别的角色（比如之前在
+            # .uploads 里留下的旧角色）绝不能把立绘顶替掉
+            same = (not key_cur) or key == key_cur \
+                or key_cur.startswith(key) or key.startswith(key_cur)
+            if not same:
+                continue
+            score = sum(1 for k in ("A", "I", "U", "E", "O") if k in shapes)
+            if score >= 4 and g.get("character"):
+                if best is None or score > best[0]:
+                    best = (score, g)
+        if best:
+            g = best[1]
+            patch = {"mode": "swap", "character": g["character"],
+                     "full_shapes": g["full_shapes"],
+                     "closed_eye_shapes": g.get("closed_eye_shapes"),
+                     "mouth": str(folder)}
+            spec.update(patch)
+            STATE["spec"].update(patch)
+            return True
+    except Exception:
+        pass
     try:
         from gui import detect_mouth_folder
-        folder = Path(spec.get("character") or "").parent
-        if not folder.is_dir():
-            return False
         shapes = detect_mouth_folder(folder)
-        if sum(1 for k in shapes if k[:1] in "AIUEO") >= 2:
+        cand = sum(1 for k in shapes if k[:1] in "AIUEO")
+        # 只换到"比现在更全"的目录：用户已经选好/拖好的那一套不能被顶回旧的
+        cur = 0
+        cur_dir = spec.get("mouth")
+        if cur_dir and str(cur_dir) != str(folder) and Path(str(cur_dir)).is_dir():
+            cur = sum(1 for k in detect_mouth_folder(Path(str(cur_dir)))
+                      if k[:1] in "AIUEO")
+        if cand >= 2 and cand > cur:
             spec["mouth"] = str(folder)
             STATE["spec"]["mouth"] = str(folder)
             return True
@@ -683,8 +1001,13 @@ def _track_list():
 
 def set_track(index: int):
     STATE["spec"]["midi_track"] = int(index)
+    # 换轨道 = 换歌手/换歌：输出名跟着新轨道走（手动指定的路径也就作废了）
+    STATE["output"] = ""
     _invalidate()
-    return {"ok": True, "spec": STATE["spec"]}
+    name = _track_name()
+    save_settings()          # 记住这次选择，否则重开又回到旧轨道
+    return {"ok": True, "spec": STATE["spec"], "track": name,
+            "output": auto_output()}
 
 
 def _track_line(cfg):
@@ -692,7 +1015,9 @@ def _track_line(cfg):
     if not spec.get("midi"):
         return ""
     name = Path(spec["midi"]).name
-    return f"{name} · 轨道 {int(spec.get('midi_track') or 0) + 1}"
+    tname = _track_name()
+    owner = f" · {tname}" if tname else ""
+    return f"{name} · 轨道 {int(spec.get('midi_track') or 0) + 1}{owner}"
 
 
 def _layer_lines(cfg):
@@ -758,9 +1083,11 @@ _BLINK = {"key": None, "windows": []}
 
 def _blinks_for(cfg: dict, duration: float):
     """按配置缓存一张眨眼表：同一套参数下，预览的每一次取帧都用同一张表。"""
-    from lipsync.renderer import _blink_windows
+    from lipsync.renderer import _blink_windows, apply_eye_overrides
     e = cfg.get("eyes") or {}
     m = cfg.get("mouth") or {}
+    fb = (cfg.get("character") or {}).get("force_blink") or {}
+    eov = (cfg.get("character") or {}).get("eye_overrides") or []
     key = (round(float(duration), 3),
            float(e.get("blink_min_interval", 2.0)),
            float(e.get("blink_max_interval", 4.6)),
@@ -768,9 +1095,19 @@ def _blinks_for(cfg: dict, duration: float):
            bool(e.get("blink_random", True)),
            bool(e.get("closed_path")) or bool((cfg.get("character") or {}).get("blink_path")),
            str(m.get("mode", "overlay")),
-           bool(m.get("closed_eye_shapes")))
+           bool(m.get("closed_eye_shapes")),
+           # 发力闭眼的开关/窗口/净空也要进 key，否则改完参数预览还是旧眨眼表
+           bool(fb.get("enabled")), bool(fb.get("keep_random", True)),
+           float(fb.get("guard") or 0),
+           hash(tuple((round(float(a), 2), round(float(b), 2))
+                      for a, b in (fb.get("windows") or []))),
+           # 手动眼睛覆盖同理
+           hash(tuple((round(float(o["start"]), 2), round(float(o["end"]), 2),
+                       str(o.get("state")))
+                      for o in eov if isinstance(o, dict))))
     if _BLINK["key"] != key:
-        _BLINK.update(key=key, windows=_blink_windows(cfg, duration))
+        _BLINK.update(key=key,
+                      windows=apply_eye_overrides(_blink_windows(cfg, duration), cfg))
     return _BLINK["windows"]
 
 
@@ -805,29 +1142,410 @@ FORMATS = {
 }
 
 
+def _fmt_ext() -> str:
+    """当前输出格式对应的扩展名。"""
+    return FORMATS.get(STATE["format"], (".mp4", None))[0]
+
+
+def _clean_stem(base) -> str:
+    """素材名 → 输出名：去掉拖入时加的 13 位时间戳前缀（1797158835052_）。
+
+    不然自动成片叫 `1797158835052_希区柯克_主唱_对口型.mov`，又长又难认。
+    可能返回空串（没有素材时），调用方自己兜底。
+    """
+    stem = Path(str(base or "")).stem
+    stem = _re.sub(r"^\d{13}_", "", stem)
+    stem = _re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", stem)   # Windows 文件名非法字符
+    stem = _re.sub(r"\s+", "_", stem.strip())
+    return stem[:60]
+
+
+def _track_name() -> str:
+    """当前选用轨道的名字（SVP/VPR/MIDI 里的轨道名，如「主唱」）。"""
+    spec = STATE["spec"]
+    if not spec.get("midi"):
+        return ""
+    idx = int(spec.get("midi_track") or 0)
+    try:
+        for t in _track_list():
+            if int(t.get("index", -1)) == idx:
+                return str(t.get("name") or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _output_stem() -> str:
+    """成片主名：优先「工程名 + 轨道名」，没有轨道信息时退回音频名。"""
+    spec = STATE["spec"]
+    midi_stem = _clean_stem(spec.get("midi")) if spec.get("midi") else ""
+    name = _track_name()
+    track = _clean_stem(name) if name else ""
+    if midi_stem and track:
+        if track in midi_stem:
+            return midi_stem
+        if midi_stem in track:
+            return track
+        return f"{midi_stem}_{track}"
+    if midi_stem:
+        return midi_stem
+    if track:
+        return track
+    return _clean_stem(spec.get("audio")) if spec.get("audio") else ""
+
+
+def _sync_mov_codec():
+    """让导出编码器跟着「输出格式」走（原版 Tk 在生成前做这一步）。
+
+    不做的话 build_config 里 mov_codec 永远是 prores —— 选了
+    「透明 MOV·RLE 体积小推荐」也照样按 ProRes 4444 编码，体积大十几倍。
+    """
+    codec = FORMATS.get(STATE["format"], (".mp4", None))[1]
+    STATE["advanced"]["mov_codec"] = codec or "prores"
+
+
+def _fix_output_ext(path: str) -> tuple[str, str]:
+    """把输出路径规整成「带当前格式扩展名的文件」，返回 (路径, 提示)。
+
+    为什么需要：`render()` 用「路径没有扩展名或是目录」来判断导出 PNG 序列帧，
+    而文件对话框在文件名留空/给的是目录时会直接返回目录路径 —— 于是选了 MOV
+    却导出一堆 frame_000001.png。这里统一兜住三种情况：
+      · 目录 → 目录里放 <素材名>_对口型<ext>
+      · 无扩展名 → 补当前格式的扩展名
+      · 扩展名与当前格式不符 → 换成当前格式的扩展名（格式只在高级区改）
+    """
+    p = Path(str(path))
+    ext = _fmt_ext()
+    if p.is_dir():
+        fixed = p / ((_output_stem() or "成片") + "_对口型" + ext)
+        return str(fixed), f"「{p.name}」是文件夹，改成导出到里面的 {fixed.name}"
+    if not p.suffix:
+        return str(p.with_name(p.name + ext)), f"补上扩展名 → {p.name + ext}"
+    if p.suffix.lower() != ext:
+        fixed = p.with_suffix(ext)
+        return str(fixed), f"扩展名按当前格式改为 {fixed.suffix}"
+    return str(p), ""
+
+
+def _srt_time(t: float) -> str:
+    """秒 → SRT 时间戳 HH:MM:SS,mmm。"""
+    t = max(0.0, float(t))
+    ms_total = int(round(t * 1000.0))
+    ms = ms_total % 1000
+    total_s = ms_total // 1000
+    return "%02d:%02d:%02d,%03d" % (total_s // 3600, (total_s % 3600) // 60,
+                                    total_s % 60, ms)
+
+
+def _srt_rows():
+    """当前工程的歌词行：[(start, end, 原文)]，时间用与渲染同一套校准结果。"""
+    rows = []
+    for ph in (BASE.get("syllables") or []):
+        sy = getattr(ph, "syllable", ph)
+        text = str(getattr(sy, "text", "") or "").strip()
+        if not text:
+            continue
+        if str(getattr(sy, "kind", "normal")) in ("breath", "continuation"):
+            continue            # 换气/延音不是歌词，别写进字幕
+        try:
+            a, b = float(sy.start), float(sy.end)
+        except (TypeError, ValueError):
+            continue
+        if b <= a:
+            b = a + 0.05
+        rows.append([a, b, text])
+    rows.sort(key=lambda r: r[0])
+    return rows
+
+
+def _srt_items(mode: str = "line", gap: float = 0.3, space: bool = False):
+    """把当前 BASE 的音节合并成字幕条目 [[start, end, 文本], ...]。"""
+    rows = _srt_rows()
+    if not rows:
+        return []
+    try:
+        gap = max(0.0, min(10.0, float(gap)))
+    except (TypeError, ValueError):
+        gap = 0.3
+
+    if str(mode) == "syllable":
+        items = [[a, bnd, text] for a, bnd, text in rows]
+    else:
+        items = []
+        cur = None
+        for a, bnd, text in rows:
+            joined = (" " if space else "") + text
+            if cur and (a - cur[1]) <= gap and (bnd - cur[0]) <= 12.0:
+                cur[1] = max(cur[1], bnd)
+                cur[2] += joined
+            else:
+                if cur:
+                    items.append(cur)
+                cur = [a, bnd, text]
+        if cur:
+            items.append(cur)
+
+    # 太短的字幕看不清：补到 0.6 秒，但别盖住下一条
+    for i, it in enumerate(items):
+        if it[1] - it[0] >= 0.6:
+            continue
+        limit = items[i + 1][0] - 0.02 if i + 1 < len(items) else it[0] + 0.6
+        if limit > it[0]:
+            it[1] = max(it[1], min(it[0] + 0.6, limit))
+    return items
+
+
+def _with_track(track, fn):
+    """临时切到指定轨道执行 fn，完后恢复用户原来的轨道设置。"""
+    try:
+        want = int(track)
+    except (TypeError, ValueError):
+        want = -1
+    if want < 0:
+        return fn()
+    old = STATE["spec"].get("midi_track")
+    try:
+        STATE["spec"]["midi_track"] = want
+        _invalidate()
+        return fn()
+    finally:
+        if old is None:
+            STATE["spec"].pop("midi_track", None)
+        else:
+            STATE["spec"]["midi_track"] = old
+        _invalidate()
+
+
+def srt_preview(track: int = -1, mode: str = "line", gap: float = 0.3,
+                space: bool = False) -> dict:
+    """导出前的预览：这条轨道会出多少条、时间段、开头几句。"""
+    def run():
+        b = build()
+        if "error" in b:
+            return {"ok": False, "error": b["error"]}
+        items = _srt_items(mode, gap, space)
+        if not items:
+            return {"ok": False, "error": "这条轨道里没有歌词（音符文本是空的）",
+                    "track": int(STATE["spec"].get("midi_track") or 0)}
+        return {"ok": True, "count": len(items),
+                "track": int(STATE["spec"].get("midi_track") or 0),
+                "first": round(items[0][0], 2), "last": round(items[-1][1], 2),
+                "sample": [it[2][:60] for it in items[:3]]}
+    return _with_track(track, run)
+
+
+def export_srt(path: str = "", mode: str = "line", gap: float = 0.3,
+               space: bool = False, track: int = -1) -> dict:
+    """把工程里的歌词「原样」导出成 SRT（罗马音就是罗马音，不做任何转换）。
+
+    mode="line"     ：按停顿合并成句（默认，一句一条字幕）
+    mode="syllable" ：一个音符一条（做逐字对齐 / 交给 AI 再匹配用）
+    gap             ：合并时允许的最大停顿（秒），超过就断句
+    space           ：合并时用空格分隔音节（默认直接连写）
+    track           ：要导出哪条轨道（-1 = 当前轨道；只影响这次导出，不改设置）
+    """
+    def run():
+        b = build()
+        if "error" in b:
+            return {"ok": False, "error": b["error"]}
+        items = _srt_items(mode, gap, space)
+        if not items:
+            return {"ok": False, "error": "这条轨道里没有歌词（音符文本是空的）"}
+
+        out = Path(str(path)) if path else Path(auto_output()).with_suffix(".srt")
+        if out.suffix.lower() != ".srt":
+            out = out.with_suffix(".srt")
+        try:
+            out.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+
+        parts = []
+        for i, (a, bnd, text) in enumerate(items, 1):
+            parts.append("%d\r\n%s --> %s\r\n%s\r\n" %
+                         (i, _srt_time(a), _srt_time(bnd), text))
+        try:
+            # 用二进制写：文本模式在 Windows 上会把 \r\n 再转成 \r\r\n（字幕软件会认不出来）
+            out.write_bytes(("\r\n".join(parts) + "\r\n").encode("utf-8"))
+        except OSError as exc:
+            return {"ok": False, "error": f"写入失败：{exc}"}
+
+        return {"ok": True, "path": str(out), "count": len(items),
+                "mode": "syllable" if str(mode) == "syllable" else "line",
+                "gap": gap, "space": bool(space),
+                "track": int(STATE["spec"].get("midi_track") or 0),
+                "first": round(items[0][0], 2), "last": round(items[-1][1], 2)}
+    return _with_track(track, run)
+
+
 def auto_output() -> str:
     if STATE.get("output"):
-        return STATE["output"]
-    ext = FORMATS.get(STATE["format"], (".mp4", None))[0]
+        # 打开工程 / 切换格式后，手动路径也要跟着当前格式走
+        fixed, _note = _fix_output_ext(STATE["output"])
+        return fixed
+    ext = _fmt_ext()
     base = STATE["spec"].get("audio") or STATE["spec"].get("midi") \
         or STATE["spec"].get("character") or str(ROOT)
     p = Path(base)
-    return str(p.with_name(p.stem + "_对口型" + ext))
+    return str(p.with_name((_output_stem() or "成片") + "_对口型" + ext))
 
 
 def set_output(path: str):
-    STATE["output"] = path
-    return {"ok": True, "output": auto_output()}
+    if path:
+        STATE["output"], note = _fix_output_ext(path)
+    else:
+        STATE["output"], note = "", ""
+    return {"ok": True, "output": auto_output(), "note": note}
 
 
-def start(force: bool = False):
+def set_format(fmt: str):
+    """切换输出格式（只在渲染高级区改）。会按新扩展名重算输出路径。"""
+    fmt = str(fmt or "")
+    if fmt not in FORMATS:
+        return {"ok": False, "error": f"不支持的输出格式：{fmt}"}
+    STATE["format"] = fmt
+    STATE["output"] = ""
+    _sync_mov_codec()
+    return {"ok": True, "format": fmt, "output": auto_output()}
+
+
+
+# ---------------------------------------------------------------- 只导出嘴
+def _flag(v, default: bool = True) -> bool:
+    if v is None or v == "":
+        return default
+    if isinstance(v, bool):
+        return v
+    return str(v).strip().lower() not in ("0", "false", "off", "no")
+
+
+def _adv_num(adv: dict, key: str, default: float) -> float:
+    try:
+        return float(str(adv.get(key)).strip())
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def mouth_export_info(disable=None):
+    """导出面板要显示的效果清单：每一项当前是开是关、关键数值多少。
+
+    disable 传面板里已关掉的效果 → 裁切尺寸按「关掉之后」算，和实际导出一致。
+    """
+    adv = dict(STATE.get("advanced") or {})
+    spec = STATE.get("spec") or {}
+    mode = str(spec.get("mode") or "overlay")
+    if mode == "swap":
+        return {"ok": True, "available": False,
+                "reason": "当前是整图切换：嘴和身体在同一张图里，导不出单独的嘴。"
+                          "需要先在素材卡切回「① 贴嘴模式」。"}
+    try:
+        links = json.loads(adv.get("mod_links") or "[]")
+        links = links if isinstance(links, list) else []
+    except Exception:
+        links = []
+    ov = STATE.get("overrides") or []
+    fx = [
+        {"key": "breath", "label": "呼吸缩放",
+         "on": _flag(adv.get("breath_enabled"), True),
+         "detail": "幅度 %s%% · 周期 %ss" % (
+             round(_adv_num(adv, "breath", 0.6) * 100, 2),
+             _adv_num(adv, "breath_period", 3.2))},
+        {"key": "bounce", "label": "说话弹跳（含挤压）",
+         "on": _flag(adv.get("bounce_enabled"), True),
+         "detail": "%s px · %s Hz" % (
+             _adv_num(adv, "bounce_amp", 6), _adv_num(adv, "bounce_freq", 1.0))},
+        {"key": "spin", "label": "陀螺转 / 转身",
+         "on": _flag(adv.get("spin_enabled"), False),
+         "detail": "周期 %ss" % _adv_num(adv, "spin_period", 3.0)},
+        {"key": "keyframe", "label": "双关键帧姿态",
+         "on": _flag(adv.get("kf_enabled"), False),
+         "detail": "幅度 %s%%" % _adv_num(adv, "kf_amp", 6)},
+        {"key": "pulse", "label": "音频响应",
+         "on": _flag(adv.get("pulse_enabled"), False),
+         "detail": "增益 %s%% · 目标 %s" % (
+             _adv_num(adv, "pulse_gain", 100), adv.get("pulse_target") or "弹跳幅度")},
+        {"key": "mod", "label": "参数映射（力度/张力→动画）",
+         "on": _flag(adv.get("mod_enabled"), True) and bool(links),
+         "detail": "%d 条映射" % len(links)},
+        {"key": "vowel", "label": "同元音变体（长音换口型）",
+         "on": _flag(adv.get("vowel_variant"), False),
+         "detail": "长音阈值 %ss" % _adv_num(adv, "variant_min_dur", 0.8)},
+        {"key": "mouth_base", "label": "嘴部微调（大小/拉伸/旋转/镜像）",
+         "on": True,
+         "detail": "%s%% · 宽 %s%% · 高 %s%% · 转 %s°%s" % (
+             round(_adv_num(adv, "mouth_scale", 0.9) * 100),
+             _adv_num(adv, "mouth_stretch_x", 100),
+             _adv_num(adv, "mouth_stretch_y", 100),
+             _adv_num(adv, "mouth_rotation", 0),
+             " · 镜像" if _flag(adv.get("mouth_mirror"), False) else "")},
+        {"key": "overrides", "label": "音符级口型覆盖",
+         "on": True, "detail": "%d 处" % len(ov)},
+    ]
+    crop = None
+    try:
+        cfg = BASE.get("cfg")
+        if cfg:
+            from lipsync.renderer import mouth_crop_rect, apply_export_effects
+            if disable:
+                cfg = apply_export_effects(cfg, disable)
+            crop = mouth_crop_rect(cfg, BASE.get("base"), BASE.get("duration") or 0.0)
+    except Exception:
+        crop = None
+    return {"ok": True, "available": True, "mode": mode,
+            "fps": (BASE.get("cfg") or {}).get("fps") or 24,
+            "canvas": (BASE.get("cfg") or {}).get("canvas", {}) and [
+                (BASE["cfg"]["canvas"]).get("width"),
+                (BASE["cfg"]["canvas"]).get("height")],
+            "crop": list(crop) if crop else None,
+            "effects": fx}
+
+
+def _mouth_output(crop_rect=None, codec: str = "prores") -> str:
+    """只导出嘴时的输出路径：…_嘴.mov（裁切时把窗口尺寸写进文件名）。"""
+    base = Path(auto_output())
+    stem = str(base.stem)
+    for tail in ("_对口型",):
+        if stem.endswith(tail):
+            stem = stem[:-len(tail)]
+    name = stem + "_嘴"
+    if crop_rect:
+        w = crop_rect[2] - crop_rect[0]
+        h = crop_rect[3] - crop_rect[1]
+        name += f"_{w}x{h}_x{crop_rect[0]}_y{crop_rect[1]}"
+    return str(base.with_name(name + ".mov"))
+
+
+def start(force: bool = False, mouth_only: bool = False,
+          disable=None, crop: bool = False, codec: str = "prores"):
     """后台跑完整导出（复用 gui.run_pipeline，行为与原版一致）。"""
     if JOB["running"]:
         return {"ok": False, "error": "正在渲染"}
+    mouth_only = bool(mouth_only)
+    info = {"disable": [str(x) for x in (disable or [])],
+            "mouth_only": mouth_only, "crop": bool(crop),
+            "codec": "qtrle" if str(codec) == "qtrle" else "prores"}
+    if mouth_only:
+        _info = mouth_export_info()
+        if not _info.get("available", True):
+            return {"ok": False, "error": _info.get("reason") or "当前模式导不出单独的嘴"}
+    else:
+        _sync_mov_codec()   # 编码器跟当前格式走（RLE / ProRes）
     b = build()
     if "error" in b:
         return {"ok": False, "error": b["error"]}
-    out = auto_output()
+    if mouth_only:
+        rect = None
+        if info["crop"]:
+            try:
+                from lipsync.renderer import mouth_crop_rect, apply_export_effects
+                _cfg = apply_export_effects(b["cfg"], info["disable"])
+                rect = mouth_crop_rect(_cfg, BASE.get("base"),
+                                       b.get("duration") or 0.0)
+            except Exception:
+                rect = None
+        out = _mouth_output(rect, info["codec"])
+    else:
+        out = auto_output()
     if not out:
         return {"ok": False, "error": "没有输出路径"}
     if Path(out).exists() and not force:
@@ -852,7 +1570,8 @@ def start(force: bool = False):
     def work():
         from gui import run_pipeline
         try:
-            run_pipeline(spec, STATE["anchor"], STATE["language"], out, q, cancel)
+            run_pipeline(spec, STATE["anchor"], STATE["language"], out, q, cancel,
+                         export=info)
         except Exception as exc:
             q.put(("error", f"{type(exc).__name__}: {exc}"))
         finally:
@@ -1045,17 +1764,89 @@ def upload(name: str, data_b64: str):
 
 # ---------------------------------------------------------------- 帧覆盖
 
-def set_override(t: float, shape: str, hold: bool = False):
+def set_override(t: float, shape: str, hold: bool = False, end: float | None = None):
     from lipsync.overrides import OverrideTable
-    table = OverrideTable.from_json(STATE["overrides"])
     fps = BUILT["cfg"]["fps"] if BUILT.get("cfg") else 30
     t = round(round(float(t) * fps) / fps, 4)
-    old = table.set(t, shape, bool(hold))
+    # 同一位置（半帧以内）的旧覆盖先清掉：帧率不同时同一音符会算出 118.125 / 118.1333
+    # 两个点，只靠 1e-3 的容差认不出是同一处，结果两条叠在一起。
+    near = [o for o in STATE["overrides"] if abs(float(o["t"]) - t) <= 0.5 / fps]
+    far = [o for o in STATE["overrides"] if abs(float(o["t"]) - t) > 0.5 / fps]
+    table = OverrideTable.from_json(far)
+    old = table.set(t, shape, bool(hold),
+                    end=(round(float(end), 4) if end is not None else None))
     STATE["overrides"] = table.to_json()
     _invalidate(full=False)
+    replaced = old or (near[0] if near else None)
     return {"ok": True, "overrides": STATE["overrides"],
-            "replaced": ({"t": old.t, "shape": old.shape, "hold": old.hold}
-                         if old else None)}
+            "replaced": ({"t": replaced.get("t"), "shape": replaced.get("shape"),
+                          "hold": replaced.get("hold"), "end": replaced.get("end")}
+                         if replaced else None)}
+
+
+# ---------------------------------------------------------------- 眼睛覆盖
+# 钢琴卷帘里「这一句闭眼 / 睁眼」：按区间覆盖，优先级高于发力闭眼与随机眨眼。
+
+_EYE_STATES = ("closed", "open")
+
+
+def _norm_eye_overrides() -> list:
+    out = []
+    for it in STATE.get("eye_overrides") or []:
+        if not isinstance(it, dict):
+            continue
+        try:
+            a = float(it.get("start"))
+            b = float(it.get("end"))
+            st = str(it.get("state") or "")
+        except (TypeError, ValueError):
+            continue
+        if st not in _EYE_STATES or b <= a:
+            continue
+        out.append({"start": round(a, 4), "end": round(b, 4), "state": st})
+    return sorted(out, key=lambda x: x["start"])
+
+
+def eye_overrides():
+    return {"ok": True, "eye_overrides": _norm_eye_overrides()}
+
+
+def set_eye_override(start: float, end: float, state: str = "closed"):
+    """在 [start, end) 强制闭眼/睁眼；同起点已有覆盖会替换。"""
+    st = str(state or "")
+    if st not in _EYE_STATES:
+        return {"ok": False, "error": "state 只能是 closed / open"}
+    try:
+        a, b = float(start), float(end)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "时间不对"}
+    if b <= a:
+        b = a + 1.0 / max(1, int((BUILT.get("cfg") or {}).get("fps") or 30))
+    items = [x for x in _norm_eye_overrides() if abs(x["start"] - a) > 0.05]
+    items.append({"start": round(a, 4), "end": round(b, 4), "state": st})
+    STATE["eye_overrides"] = sorted(items, key=lambda x: x["start"])
+    _invalidate(full=False)
+    PREVIEW.update(cfg=None, assets=None, width=0)
+    return {"ok": True, "eye_overrides": STATE["eye_overrides"]}
+
+
+def remove_eye_override(start: float):
+    try:
+        a = float(start)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "时间不对"}
+    items = [x for x in _norm_eye_overrides() if abs(x["start"] - a) > 0.05]
+    STATE["eye_overrides"] = items
+    _invalidate(full=False)
+    PREVIEW.update(cfg=None, assets=None, width=0)
+    return {"ok": True, "eye_overrides": items}
+
+
+def clear_eye_overrides():
+    STATE["eye_overrides"] = []
+    _invalidate(full=False)
+    PREVIEW.update(cfg=None, assets=None, width=0)
+    return {"ok": True, "eye_overrides": []}
 
 
 def remove_override(t: float):
@@ -1213,6 +2004,7 @@ def save_project(path: str):
             "spec": STATE["spec"], "advanced": STATE["advanced"],
             "language": STATE["language"], "format": STATE["format"],
             "keyframe": STATE["keyframe"], "overrides": STATE["overrides"],
+            "eye_overrides": STATE["eye_overrides"],
             # 嘴巴标定：以前漏了它，换个工程打开嘴就跑到默认位置
             "anchor": STATE["anchor"]}
     try:
@@ -1246,7 +2038,9 @@ def open_project(path: str):
     STATE["format"] = data.get("format") or STATE["format"]
     STATE["keyframe"] = data.get("keyframe") or STATE["keyframe"]
     STATE["overrides"] = data.get("overrides") or []
+    STATE["eye_overrides"] = data.get("eye_overrides") or []
     STATE["anchor"] = data.get("anchor") or None
+    _sync_mov_codec()   # 工程里存的 format 优先，编码器跟着它
     _invalidate()
     return {"ok": True, "boot": boot()}
 
@@ -1388,11 +2182,17 @@ def call(fn: str, args: dict | None = None):
              "set_spec": set_spec, "set_adv": set_adv, "meta": meta,
              "start": start, "cancel": cancel, "poll": poll,
              "open_output": open_output, "play_output": play_output, "set_output": set_output,
+             "set_format": set_format, "export_srt": export_srt,
+             "mouth_export_info": mouth_export_info,
+             "srt_preview": srt_preview,
              "presets": presets, "apply_preset": apply_preset,
              "save_preset": save_preset, "save_settings": save_settings,
              "set_override": set_override, "set_overrides": set_overrides,
              "remove_override": remove_override,
              "clear_overrides": clear_overrides, "save_project": save_project,
+             "eye_overrides": eye_overrides, "set_eye_override": set_eye_override,
+             "remove_eye_override": remove_eye_override,
+             "clear_eye_overrides": clear_eye_overrides,
              "open_project": open_project, "mouthbox": mouthbox,
              "nudge_anchor": nudge_anchor, "nudge_mouth": nudge_mouth,
              "charbox": charbox, "nudge_char": nudge_char,

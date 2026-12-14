@@ -95,6 +95,19 @@ GROUPS = [
         _check("blink_random", "随机眨眼（开=每次渲染节奏都不同；"
                                "关=按固定间隔，取最小/最大间隔的中间值）"),
     ]},
+    {"title": "发力闭眼（按音高）", "icon": "✧", "lines": [
+        _check("fb_enabled", "启用发力闭眼（音高大幅上升、且高音唱得够久 → 闭眼）"),
+        {"t": "suggest", "kind": "fb"},
+        _row(_f("fb_rise", "至少上升(半音)"), _f("fb_hold", "高音持续(秒)")),
+        _row(_f("fb_min_pitch", "高音下限(MIDI)"), _f("fb_lookback", "回看(秒)")),
+        _row(_f("fb_lead", "提前(秒)"), _f("fb_release", "延后(秒)"), _f("fb_max", "最长(秒)")),
+        _row(_f("fb_guard", "前后净空(秒)")),
+        _check("fb_keep_random", "其它时间保留随机眨眼（关=只有发力段才闭眼）"),
+        _note("高音下限：只对不低于此音的高音生效，0=不限；回看：往前找这段旋律起点的低音；"
+              "前后净空：发力段前后这么多秒内不放随机眨眼（避免刚要发力先眨一下）。"
+              "例：C4→C5 是 12 半音，把「至少上升」设 7、「高音持续」设 0.5 秒，"
+              "从低音起唱到高音结束的整段都会闭眼（半音数越小越容易触发）。"),
+    ]},
     {"title": "渲染高级区", "icon": "▣", "lines": [
         _row(_f("fps", "帧率 fps"), _f("mouth_scale", "口型缩放"),
              _f("char_scale", "立绘缩放"), _f("tail", "结尾留白(秒)")),
@@ -153,5 +166,9 @@ def defaults() -> dict:
               "bg_color": "#18181c", "bg_image": "",
               "bg_fit": "铺满", "bg_scale": "100", "bg_dx": "0", "bg_dy": "0",
               "pitch_center": "", "pitch_span": "",
+              "fb_enabled": False, "fb_keep_random": True,
+              "fb_rise": "7", "fb_hold": "0.5", "fb_min_pitch": "0",
+              "fb_lookback": "1.5", "fb_lead": "0.04", "fb_release": "0.15",
+              "fb_max": "4", "fb_guard": "1",
               "canvas_w": "0", "canvas_h": "0"})
     return d

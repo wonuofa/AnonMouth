@@ -172,7 +172,8 @@ def render_gpu(
     composer = GpuComposer(W, H)
     try:
         assets = Assets(cfg)
-        blinks = _blink_windows(cfg, duration)
+        from .renderer import apply_eye_overrides
+        blinks = apply_eye_overrides(_blink_windows(cfg, duration), cfg)
         total_frames = max(1, int(round(duration * fps)))
         exe = get_ffmpeg_exe()
 

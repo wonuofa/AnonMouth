@@ -19,14 +19,51 @@ const S = {
   t: 0, duration: 0, fps: 30, playing: false, loop: false,
   frameBusy: false, frameW: 900, lastFrameT: -1,
   dirtyTimer: null, overrides: [],
+  notes: [], eyeOverrides: [], noteSel: null,
+  view: { t0: 0, t1: 0, vzoom: 1, vcenter: null },    // 卷帘视窗；t1<=t0 表示全曲
 };
 
+let BACKEND_DEAD = false;
 async function api(fn, args = {}) {
-  const r = await fetch('/api/call', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ fn, args }),
-  });
-  return r.json();
+  if (BACKEND_DEAD) return { ok: false, error: '后台已断开' };
+  let r;
+  try {
+    r = await fetch('/api/call', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fn, args }),
+    });
+  } catch (e) {
+    backendGone();
+    return { ok: false, error: '后台已断开' };
+  }
+  if (!r.ok) {
+    backendGone();
+    return { ok: false, error: '后台返回 ' + r.status };
+  }
+  try {
+    return await r.json();
+  } catch (e) {
+    backendGone();
+    return { ok: false, error: '后台返回异常' };
+  }
+}
+
+/* 后端进程没了（启动器窗口被关、或渲染中进程被杀）：界面不能一直装死 */
+function backendGone() {
+  if (BACKEND_DEAD) return;
+  BACKEND_DEAD = true;
+  const st = document.querySelector('#status');
+  if (st) {
+    st.textContent = '后台已断开：请重开「启动器_粘土版.bat」';
+    st.className = 'status-pill bad';
+  }
+  const last = document.querySelector('#log-last');
+  if (last) last.textContent = '后台服务已退出（启动器窗口可能被关掉了）。渲染不会继续，请重开启动器。';
+  const box = document.querySelector('#log');
+  if (box) box.textContent += '\n⚠ 后台服务已退出。请关闭本窗口，重新运行「启动器_粘土版.bat」。';
+  try { document.querySelectorAll('.clay-btn').forEach((b) => { b.disabled = true; }); } catch (e) { }
+  try { if (S.tickTimer) { clearInterval(S.tickTimer); S.tickTimer = null; } } catch (e) { }
+  try { if (S.pollTimer) { clearInterval(S.pollTimer); S.pollTimer = null; } } catch (e) { }
 }
 
 function log(line) {
@@ -74,10 +111,19 @@ function baseName(p) {
   return parts[parts.length - 1] || p;
 }
 
+/* 调系统文件对话框；没选到东西一定要说出来，别让用户以为按钮坏了 */
+async function pickPath(kind) {
+  const r = await api('pick', { kind });
+  if (r && r.ok && r.path) return r.path;
+  if (r && r.error) { log('打开选择框失败：' + r.error); return null; }
+  log('没选到文件。如果对话框没弹出来，多半是被窗口挡住了：'
+      + '再点一次「选择...」，或者按 Alt+Tab 找一下「选择文件」那个窗口');
+  return null;
+}
+
 function renderAssets() {
   const box = $('#asset-rows');
-  if (!box) return;
-  box.innerHTML = '';
+  if (!box) return;  box.innerHTML = '';
   for (const [key, label] of ASSETS) {
     const row = el('div', 'asset-row');
     row.appendChild(el('div', 'k', label));
@@ -98,10 +144,23 @@ function renderAssets() {
     }
     const pick = el('button', 'clay-btn ghost small', '选择...');
     pick.onclick = async () => {
-      const r = await api('pick', { kind: key });
-      if (!r.ok || !r.path) return;
-      await setAsset(key, r.path);
+      const p = await pickPath(key);
+      if (!p) return;
+      await setAsset(key, p);
+      log(`已选择${label}：` + baseName(p));
     };
+    if (key === 'mouth') {
+      // 口型是一整个文件夹的事，直接选目录比"选某一张图再反推父目录"清楚
+      const dirBtn = el('button', 'clay-btn ghost small', '文件夹…');
+      dirBtn.title = '直接选装 a/i/u/e/o 的那个文件夹';
+      dirBtn.onclick = async () => {
+        const p = await pickPath('folder');
+        if (!p) return;
+        await setAsset('mouth', p);
+        log('口型文件夹：' + baseName(p));
+      };
+      ops.appendChild(dirBtn);
+    }
     ops.appendChild(pick);
 
     const clr = el('button', 'clay-btn ghost small', '✕');
@@ -109,6 +168,7 @@ function renderAssets() {
     clr.onclick = () => setAsset(key, '');
     ops.appendChild(clr);
 
+    if (ops.children.length >= 3) row.classList.add('ops2');
     row.appendChild(ops);
     box.appendChild(row);
   }
@@ -170,6 +230,7 @@ function renderParams() {
       if (ln.t === 'check') {
         const row = el('label', 'ck-row');
         const sw = el('button', 'clay-switch tiny');
+        sw.dataset.key = ln.key;   // 建议值一键应用要能找到这个开关
         sw.setAttribute('aria-checked', String(!!S.adv[ln.key]));
         sw.onclick = (e) => {
           e.preventDefault();
@@ -191,6 +252,7 @@ function renderParams() {
           else if (pt.t === 'check') {
             const lab = el('label', 'ck-row inline');
             const sw = el('button', 'clay-switch tiny');
+            sw.dataset.key = pt.key;
             sw.setAttribute('aria-checked', String(!!S.adv[pt.key]));
             sw.onclick = (e) => {
               e.preventDefault();
@@ -231,7 +293,7 @@ function renderParams() {
         body.appendChild(el('div', 'note', S.variantHint || ''));
       } else if (ln.t === 'modmap') {
         const r = el('div', 'prow');
-        const sum2 = el('div', 'mod-sum', S.modSummary || '未设置');
+        const sum2 = el('div', 'mod-sum', modSummaryText());
         const btn = el('button', 'clay-btn ghost small', '参数映射...');
         btn.onclick = openModMap;
         r.append(sum2, btn);
@@ -339,6 +401,11 @@ function bgImageField() {
   return cell;
 }
 
+function updateFormatHint() {
+  const n = $('#format-hint');
+  if (n) n.textContent = S.format || '—';
+}
+
 function formatSelect() {
   const sel = el('select', 'clay-input psel');
   sel.id = 'fmt2';
@@ -348,10 +415,13 @@ function formatSelect() {
   });
   sel.value = S.format || '';
   sel.onchange = async () => {
-    S.format = sel.value;
-    const r = await api('set_output', { path: '' });
+    const r = await api('set_format', { fmt: sel.value });
+    if (!r.ok) { log('切换格式失败：' + (r.error || '')); sel.value = S.format; return; }
+    S.format = r.format || sel.value;
+    updateFormatHint();
     $('#out-path').textContent = r.output;
     await api('save_settings');
+    log('输出格式：' + S.format);
   };
   return sel;
 }
@@ -374,11 +444,20 @@ async function refreshSuggestions() {
       if (!v) { b.textContent = ''; return; }
       b.textContent = `弹跳频率：这首歌 ${Math.round(sug.bpm)} BPM，建议 ${v}Hz（点这里应用）`;
       b.onclick = () => applySuggestion('bounce_freq', v);
+    } else if (kind === 'fb') {
+      if (sug.fb_rise == null) { b.textContent = ''; return; }
+      b.textContent = `发力闭眼：按这首歌建议 至少上升 ${sug.fb_rise} 半音 / `
+        + `高音持续 ${sug.fb_hold} 秒（约 ${sug.fb_count} 段、共 ${sug.fb_seconds} 秒，点这里应用）`;
+      b.onclick = () => applySuggestions({
+        fb_enabled: true, fb_rise: sug.fb_rise, fb_hold: sug.fb_hold,
+      });
     } else if (kind === 'pitch') {
       if (sug.pitch_center == null) { b.textContent = ''; return; }
       b.textContent = `音高基准：整轨中位音 ${sug.pitch_name}（${sug.pitch_center}）`
         + `，跨度 ±${sug.pitch_span} 半音（点这里应用）`;
       b.onclick = () => {
+        const oldC = Number(S.adv.pitch_center) || 0;
+        const oldS = Number(S.adv.pitch_span) || 0;
         S.adv.pitch_center = String(Math.round(sug.pitch_center));
         S.adv.pitch_span = String(sug.pitch_span);
         const a = document.querySelector('[data-key="pitch_center"]');
@@ -386,7 +465,13 @@ async function refreshSuggestions() {
         if (a) a.value = S.adv.pitch_center;
         if (c) c.value = S.adv.pitch_span;
         scheduleApply(true);
-        log(`音高基准已设为 ${sug.pitch_name}（${sug.pitch_center}），跨度 ±${sug.pitch_span} 半音`);
+        // 空值 = 自动基准，和「整轨中位音」本来就是一回事：提示一下，免得以为没生效
+        const same = (!oldC && !oldS)
+          || (Math.abs(oldC - Math.round(sug.pitch_center)) < 0.51
+              && Math.abs(oldS - sug.pitch_span) < 0.051);
+        log(`音高基准已设为 ${sug.pitch_name}（${sug.pitch_center}），`
+            + `跨度 ±${sug.pitch_span} 半音`
+            + (same ? '；和自动基准一致，画面变化可能不明显（映射照旧生效）' : ''));
       };
     }
   });
@@ -398,6 +483,23 @@ function applySuggestion(key, v) {
   if (inp) inp.value = String(v);
   scheduleApply(true);
   log(`已套用建议值：${key} = ${v}`);
+}
+
+/* 一次套用多个值（带布尔开关），比如「发力闭眼」的建议会同时勾上开关 */
+function applySuggestions(kv) {
+  const bits = [];
+  for (const [k, raw] of Object.entries(kv)) {
+    const v = typeof raw === 'boolean' ? raw : String(raw);
+    S.adv[k] = v;
+    const node = document.querySelector(`[data-key="${k}"]`);
+    if (node) {
+      if (node.tagName === 'BUTTON') node.setAttribute('aria-checked', String(!!v));
+      else node.value = String(v);
+    }
+    bits.push(`${k}=${v}`);
+  }
+  scheduleApply(true);
+  log('已套用建议值：' + bits.join('，'));
 }
 
 function setKfPose(which) {
@@ -424,8 +526,11 @@ function scheduleApply(immediate = false) {
 
 async function applyParams() {
   setStatus('正在重建时间轴…', 'warn');
-  await api('set_adv', { patch: S.adv });
-  await api('set_spec', { patch: S.spec });
+  const a = await api('set_adv', { patch: S.adv });
+  if (a && a.advanced) S.adv = a.advanced;   // 以后端为准，防止前端快照滞后
+  // 这里不再整份回传 S.spec：素材/模式都有各自的接口（set_spec / set_track /
+  // scan / apply_group）。整份回传会把"切换立绘"刚写进去的新路径用旧快照覆盖掉，
+  // 表现就是「换了个立绘，画面还是原来那个」。
   await api('save_settings');
   await prepare();
 }
@@ -445,11 +550,33 @@ async function prepare() {
     return;
   }
   S.meta = m;
+  const fb = m.force_blink;
+  if (fb) {
+    const key = `${fb.enabled}|${fb.count}|${fb.seconds}`;
+    if (S.fbKey !== key) {
+      S.fbKey = key;
+      if (fb.enabled) {
+        log(fb.count
+          ? `发力闭眼：找到 ${fb.count} 段，共 ${fb.seconds} 秒（第一段 ${fb.first}s）`
+          : '发力闭眼：这首歌没找到符合条件的段落，可调小「至少上升」或「高音至少持续」');
+      }
+    }
+  }
   S.duration = m.duration;
   S.fps = m.fps || 30;
   S.overrides = m.overrides || [];
   S.shapes = m.shapes || [];
+  S.notes = m.notes || [];
+  S.eyeOverrides = m.eye_overrides || [];
   S.mode = m.mode || 'overlay';
+  // 后端可能把素材自愈过（比如贴嘴 → 整图切换），用它回来的 spec 对齐，
+  // 否则素材卡还显示「贴嘴」、模式按钮不亮，和实际画面不一致。
+  if (m.spec) {
+    const changed = !S.spec || m.spec.mode !== S.spec.mode
+      || m.spec.character !== S.spec.character;
+    S.spec = m.spec;
+    if (changed) renderAssets();
+  }
   if (m.mouth && typeof m.mouth.rotation === 'number') S.mouthRot = m.mouth.rotation;
   S.demo = !!m.demo;
   S.tracks = m.tracks || [];
@@ -460,6 +587,12 @@ async function prepare() {
   if ((m.warnings || []).length) {
     m.warnings.forEach((w) => log('⚠ ' + w));
     setStatus(m.warnings[0], 'warn');
+    // 素材有问题时自动展开「素材」卡片，否则用户只看到一条收起的标题
+    const ab = $('#asset-body'), at = $('#asset-toggle');
+    if (ab && ab.classList.contains('collapsed')) {
+      ab.classList.remove('collapsed');
+      if (at) at.textContent = '收起 ▴';
+    }
   }
   $('#track-line').textContent = m.track || (m.layers || []).join(' · ');
   $('#tc-total').textContent = '/ ' + tc(m.duration);
@@ -502,6 +635,25 @@ const SRC_LABEL = {
   pitchBendSens: '弯音灵敏度', voicing: '发声', pitch: '音高',
 };
 
+/* 参数面板里的映射摘要（以前 S.modSummary 从未赋值，一直显示「未设置」） */
+function modSummaryText() {
+  const links = currentModLinks();
+  if (!links.length) return '没有映射（动画不受工程参数影响）';
+  const bits = links.slice(0, 6).map((l) => {
+    const src = SRC_LABEL[l.src] || l.src;
+    const tgt = TARGET_LABEL[l.target] || l.target;
+    const pct = Math.round((Number(l.gain) || 0) * 100);
+    return `${src}→${tgt} ${pct}%`;
+  });
+  return bits.join('；') + (links.length > 6 ? ' 等' : '');
+}
+
+function refreshModSummary() {
+  const t = modSummaryText();
+  S.modSummary = t;
+  document.querySelectorAll('.mod-sum').forEach((n) => { n.textContent = t; });
+}
+
 function updateMod(t) {
   if (!S.modRows) return;
   for (const r of S.modRows) {
@@ -528,12 +680,14 @@ function requestFrame(force = false) {
   // 尺寸按「舞台」格子的实际可用空间算；预览框再缩到画面本身大小，
   // 这样右侧信息栏不会被一个大方块挤没（全屏时尤其明显）
   const stage = $('#stage') || screen.parentElement || screen;
-  const boxW = Math.max(320, stage.clientWidth || 900);
-  const boxH = Math.max(220, stage.clientHeight || 420);
+  // 卷帘拉高后舞台会变矮：这里必须用真实可用高度，否则预览图比格子大、
+  // 被 overflow:hidden 裁掉一截（人物下半身看不见）
+  const boxW = Math.max(180, stage.clientWidth || 900);
+  const boxH = Math.max(90, stage.clientHeight || 420);
   const [cw, ch] = S.meta.canvas || [16, 9];
   const fit = Math.min(boxW / cw, boxH / ch);
-  const w = Math.max(200, Math.min(1600, Math.round(cw * fit)));
-  const h = Math.max(120, Math.round(ch * fit));
+  const w = Math.max(120, Math.min(1600, Math.round(cw * fit)));
+  const h = Math.max(80, Math.round(ch * fit));
   S.frameK = w / Math.max(1, cw);      // 画布像素 → 预览像素
   const t = Math.round(S.t * S.fps) / S.fps;
   if (!force && Math.abs(t - S.lastFrameT) < 1e-6) return;
@@ -580,61 +734,262 @@ function requestFrame(force = false) {
 
 /* ---------------- 时间轴条 ---------------- */
 
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const SHAPE_FILL = {
+  A: '#f7b6d2', I: '#b9d4f7', U: '#cbb6f7', E: '#f7e0a6', O: '#f7c3a6',
+  closed: '#dcd0d7',
+};
+const ROLL_PAD = { l: 34, r: 10, t: 12, b: 18 };
+
+function shapeFill(shape) {
+  if (!shape) return '#e8dce3';
+  return SHAPE_FILL[String(shape)[0].toUpperCase()] || '#e8dce3';
+}
+
+function noteName(p) {
+  const n = Math.round(Number(p) || 0);
+  return NOTE_NAMES[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1);
+}
+
+/* 视窗：S.view = {t0,t1}；无效或全曲时返回整段 */
+function rollRange() {
+  const dur = S.duration || 0;
+  if (!dur) return { v0: 0, v1: 1 };
+  const v = S.view || {};
+  let t0 = Number(v.t0) || 0, t1 = Number(v.t1) || 0;
+  if (!(t1 > t0 + 0.05) || t1 > dur + 0.01) return { v0: 0, v1: dur };
+  const span = Math.max(1.0, Math.min(t1 - t0, dur));   // 最小视窗 1 秒
+  const v0 = Math.max(0, Math.min(t0, dur - span));
+  return { v0, v1: v0 + span };
+}
+
+/* 视窗写回：横向 t0/t1、纵向 vzoom/vcenter 都要保留，别被覆盖丢字段 */
+function setView(patch) {
+  S.view = Object.assign({ t0: 0, t1: 0, vzoom: 1, vcenter: null }, S.view || {}, patch || {});
+}
+
+/* 纵向布局：整首音域铺满；vzoom 控制行高，vcenter 控制纵向中心（音高） */
+function pitchLayout(innerH) {
+  const ps = (S.notes || []).filter((n) => n[2] > 0).map((n) => n[2]);
+  let lo = 0, hi = 1;
+  if (ps.length) { lo = Math.min(...ps) - 1; hi = Math.max(...ps) + 1; }
+  const rows = hi - lo + 1;
+  const v = S.view || {};
+  const z = Math.max(1, Math.min(12, Number(v.vzoom) || 1));   // 1 = 整首塞满
+  let rowH = (innerH / rows) * z;
+  rowH = Math.max(2.5, Math.min(90, rowH));
+  const mid = ROLL_PAD.t + innerH / 2;
+  const visRows = innerH / rowH;
+  let center = (lo + hi) / 2;
+  if (visRows < rows - 0.001) {                 // 放大了才允许纵向平移
+    const c = Number(v.vcenter);
+    if (Number.isFinite(c)) center = Math.min(hi, Math.max(lo, c));
+  }
+  const top = mid + (center - hi - 0.5) * rowH;
+  return {
+    lo, hi, rows, rowH, top, mid, center, visRows,
+    yOf: (p) => top + (hi - p) * rowH,                     // 行上边界（画布 y）
+    pitchAt: (y) => center - 0.5 - (y - mid) / rowH,       // 画布 y → 连续音高
+  };
+}
+
+/* 某个时刻的口型（来自自动时间轴） */
+function shapeAtTime(t) {
+  const segs = (S.meta && S.meta.segments) || [];
+  let lo = 0, hi = segs.length - 1, hit = null;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const seg = segs[mid];
+    if (t < seg[0]) hi = mid - 1;
+    else if (t >= seg[1]) lo = mid + 1;
+    else { hit = seg[2]; break; }
+  }
+  return hit;
+}
+
+/* 音符上已有的手改标记（覆盖点会按帧对齐，跟音符起点差几毫秒） */
+function mouthOverrideAt(note) {
+  const tol = Math.min(0.06, Math.max(0.012, (note[1] - note[0]) / 2));
+  for (const o of S.overrides || []) {
+    if (Math.abs(Number(o.t) - note[0]) <= tol) return o;
+  }
+  return null;
+}
+
+function eyeOverrideAt(note) {
+  const tol = Math.min(0.06, Math.max(0.012, (note[1] - note[0]) / 2));
+  for (const o of S.eyeOverrides || []) {
+    if (Math.abs(Number(o.start) - note[0]) <= tol) return o;
+  }
+  return null;
+}
+
 function drawStrip() {
   const c = $('#strip');
+  if (!c) return;
   const dpr = window.devicePixelRatio || 1;
   const W = c.clientWidth;
-  const H = c.clientHeight || 132;
+  const H = c.clientHeight;
+  if (!W || !H) return;   // 卷帘收起时没有尺寸，别把画布压成 0
   c.width = Math.round(W * dpr);
   c.height = Math.round(H * dpr);
   const g = c.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, W, H);
+  g.font = '600 12px Nunito, sans-serif';
+
   if (!S.meta || !S.duration) {
     g.fillStyle = '#c9b6c0';
-    g.font = '600 13px Nunito, sans-serif';
     g.textAlign = 'center';
-    g.fillText('素材就绪后这里显示时间轴', W / 2, H / 2);
+    g.fillText('素材就绪后这里显示钢琴卷帘', W / 2, H / 2);
     return;
   }
-  const pad = 10;
-  const span = W - pad * 2;
-  const x = (t) => pad + (t / S.duration) * span;
-  const bandTop = H * 0.20, bandH = H * 0.36;
-  const headTop = H * 0.10, headBottom = H * 0.72;
 
-  g.strokeStyle = '#e5d3dc';
-  g.fillStyle = '#b9a2ae';
-  g.font = '600 10px Nunito, sans-serif';
+  // 播放时视窗自动跟随（播放头快到右边缘就把窗口往前推）
+  if (S.playing && S.view && S.view.t1 > S.view.t0 && S.duration) {
+    const vr = rollRange();
+    const vs = Math.max(0.001, vr.v1 - vr.v0);
+    if (S.t > vr.v1 - vs * 0.08 && vr.v1 < S.duration - 0.01) {
+      const t0 = Math.min(S.duration - vs, Math.max(0, S.t - vs * 0.12));
+      setView({ t0, t1: t0 + vs });
+    }
+  }
+  const { v0, v1 } = rollRange();
+  const span = Math.max(0.001, v1 - v0);
+  const innerW = W - ROLL_PAD.l - ROLL_PAD.r;
+  const innerH = H - ROLL_PAD.t - ROLL_PAD.b;
+  const mapX = (t) => ROLL_PAD.l + ((t - v0) / span) * innerW;
+  const notes = (S.notes || []).filter((n) => n[2] > 0 && n[1] > v0 && n[0] < v1);
+
+  // ---- 时间刻度与网格 ----
+  const rawStep = span / Math.max(3, Math.floor(innerW / 90));
+  const nice = [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
+  const step = nice.find((x) => x >= rawStep) || 600;
   g.textAlign = 'center';
-  const want = Math.max(6, Math.floor(W / 68));
-  const raw = S.duration / want;
-  const nice = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
-  const step = nice.find((v) => v >= raw) || 600;
-  for (let t = 0; t <= S.duration + 1e-6; t += step) {
-    const px = x(t);
-    g.beginPath(); g.moveTo(px, H - 22); g.lineTo(px, H - 14); g.stroke();
-    g.fillText(t + 's', px, H - 3);
+  for (let t = Math.ceil(v0 / step) * step; t <= v1 + 1e-6; t += step) {
+    const px = mapX(t);
+    g.strokeStyle = 'rgba(124,63,88,.10)';
+    g.lineWidth = 1;
+    g.beginPath(); g.moveTo(px, ROLL_PAD.t); g.lineTo(px, H - ROLL_PAD.b); g.stroke();
+    g.fillStyle = '#b9a2ae';
+    g.fillText((Math.round(t * 100) / 100) + 's', px, H - 4);
   }
 
-  for (const [t0, t1, shape] of (S.meta.segments || [])) {
-    if (shape === 'closed') continue;
-    g.fillStyle = 'rgba(248,180,217,.55)';
-    g.fillRect(x(t0), bandTop, Math.max(1, x(t1) - x(t0)), bandH);
+  // ---- 音域：用整首歌的全部音符算，缩放时行高不会跳 ----
+  const allP = (S.notes || []).filter((n) => n[2] > 0).map((n) => n[2]);
+  if (!allP.length) {
+    g.fillStyle = '#a08a97';
+    g.textAlign = 'center';
+    g.font = '600 13px Nunito, sans-serif';
+    g.fillText('这首歌没有音符（字幕/纯音频模式），只能按时间覆盖口型', W / 2, H / 2 - 4);
+    g.font = '600 12px Nunito, sans-serif';
+    return;
   }
-  for (const o of S.overrides || []) {
-    g.strokeStyle = '#e0524a';
-    g.lineWidth = o.hold ? 3 : 1.6;
-    g.beginPath(); g.moveTo(x(o.t), bandTop - 8); g.lineTo(x(o.t), bandTop + bandH + 8); g.stroke();
+  const lo = Math.min(...allP) - 1;
+  const hi = Math.max(...allP) + 1;
+  const rows = hi - lo + 1;
+  const lay = pitchLayout(innerH);
+  const rowH = lay.rowH;
+  const yOf = lay.yOf;
+
+  // 行可能被纵向缩放推到画布外，统一裁到卷帘区域内
+  g.save();
+  g.beginPath();
+  g.rect(ROLL_PAD.l, ROLL_PAD.t, innerW, innerH);
+  g.clip();
+
+  for (let p = lo; p <= hi; p++) {
+    if (p % 12 !== 0) continue;
+    g.fillStyle = 'rgba(124,63,88,.045)';
+    g.fillRect(ROLL_PAD.l, yOf(p), innerW, rowH);
   }
-  const px = x(S.t);
+
+  // ---- 发力闭眼段（背景淡色带）----
+  const fb = (S.meta && S.meta.force_blink) || {};
+  for (const [a, b] of (fb.windows || [])) {
+    if (b < v0 || a > v1) continue;
+    g.fillStyle = 'rgba(160,140,200,.13)';
+    g.fillRect(mapX(Math.max(a, v0)), ROLL_PAD.t, mapX(Math.min(b, v1)) - mapX(Math.max(a, v0)),
+               innerH);
+  }
+
+  // ---- 音符块 ----
+  const fontPx = Math.max(8, Math.min(11, rowH - 3));
+  g.font = `700 ${fontPx}px Nunito, sans-serif`;
+  g.textAlign = 'left';
+  const sel = S.noteSel;
+  for (const n of notes) {
+    const [a, b, p, text] = n;
+    const x = mapX(a);
+    const w = Math.max(1.5, mapX(b) - x);
+    const y = yOf(p);
+    const shape = shapeAtTime((a + b) / 2);
+    g.fillStyle = shapeFill(shape);
+    const r = Math.min(4, rowH / 3);
+    g.beginPath();
+    if (w > 2 * r) {
+      g.moveTo(x + r, y);
+      g.lineTo(x + w - r, y); g.quadraticCurveTo(x + w, y, x + w, y + r);
+      g.lineTo(x + w, y + rowH - r); g.quadraticCurveTo(x + w, y + rowH, x + w - r, y + rowH);
+      g.lineTo(x + r, y + rowH); g.quadraticCurveTo(x, y + rowH, x, y + rowH - r);
+      g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y);
+    } else {
+      g.rect(x, y, w, rowH);
+    }
+    g.fill();
+
+    // 被手改过口型的音符：左上角标红点
+    if (mouthOverrideAt(n)) {
+      g.fillStyle = '#e0524a';
+      g.beginPath();
+      g.arc(x + 3.5, y + 3.5, 2.2, 0, Math.PI * 2);
+      g.fill();
+    }
+    // 眼睛覆盖：右上角实心=闭眼、空心=睁眼
+    const eo = eyeOverrideAt(n);
+    if (eo) {
+      const cx = x + w - 4.5, cy = y + 4;
+      g.strokeStyle = '#6b4a80';
+      g.lineWidth = 1.4;
+      g.beginPath(); g.arc(cx, cy, 2.6, 0, Math.PI * 2);
+      if (eo.state === 'closed') { g.fillStyle = '#6b4a80'; g.fill(); }
+      else g.stroke();
+    }
+
+    // 歌词
+    if (w > 9 && text) {
+      g.fillStyle = 'rgba(70,40,60,.78)';
+      const label = String(text).slice(0, Math.max(1, Math.floor(w / (fontPx * 0.62))));
+      g.fillText(label, x + 2.5, y + rowH - 2.5);
+    }
+
+    if (sel && Math.abs(sel[0] - a) < 1e-4 && sel[2] === p) {
+      g.strokeStyle = '#a25f86';
+      g.lineWidth = 2;
+      g.strokeRect(x - 1, y - 1, w + 2, rowH + 2);
+    }
+  }
+
+  g.restore();   // 结束卷帘区域的裁剪
+
+  // ---- 音名（左侧）：行高够才画，否则只标 C ----
+  g.fillStyle = '#b9a2ae';
+  g.textAlign = 'right';
+  for (let p = lo; p <= hi; p++) {
+    if (rowH < 9 && p % 12 !== 0) continue;
+    g.fillText(noteName(p), ROLL_PAD.l - 5, yOf(p) + rowH - Math.max(1, rowH * 0.2));
+  }
+
+  // ---- 播放头 ----
+  const tNow = Math.max(v0, Math.min(v1, S.t || 0));
+  const px = mapX(tNow);
   g.strokeStyle = '#a25f86';
   g.lineWidth = 2;
-  g.beginPath(); g.moveTo(px, headTop); g.lineTo(px, headBottom); g.stroke();
+  g.beginPath(); g.moveTo(px, ROLL_PAD.t - 4); g.lineTo(px, H - ROLL_PAD.b); g.stroke();
   g.fillStyle = '#a25f86';
   g.beginPath();
-  g.moveTo(px - 6, headTop); g.lineTo(px + 6, headTop); g.lineTo(px, headTop + 8);
-  g.closePath(); g.fill();
+  g.moveTo(px - 5, ROLL_PAD.t - 4); g.lineTo(px + 5, ROLL_PAD.t - 4);
+  g.lineTo(px, ROLL_PAD.t + 4); g.closePath(); g.fill();
 }
 
 function updateStripHead() {
@@ -760,13 +1115,12 @@ function seek(t) {
 
 /* ---------------- 导出 ---------------- */
 
-let pollTimer = null;
-
-async function start(force = false) {
-  const r = await api('start', { force });
+async function start(force = false, extra = null) {
+  const args = Object.assign({ force }, extra || {});
+  const r = await api('start', args);
   if (r.ok === false && r.conflict) {
     const yes = confirm('输出文件已存在：\n' + r.output + '\n\n要覆盖它吗？取消 = 自动改名');
-    if (yes) return start(true);
+    if (yes) return start(true, extra);
     await api('set_output', { path: '' });
     return start(true);
   }
@@ -775,12 +1129,14 @@ async function start(force = false) {
   $('#start').disabled = true;
   $('#cancel').disabled = false;
   $('#bar').style.width = '0%';
-  log('开始生成…');
-  pollTimer = setInterval(pollJob, 500);
+  log(extra && extra.mouth_only ? '开始导出嘴…' : '开始生成…');
+  S.pollTimer = setInterval(pollJob, 500);
 }
 
 async function pollJob() {
+  if (BACKEND_DEAD) { if (S.pollTimer) { clearInterval(S.pollTimer); S.pollTimer = null; } return; }
   const r = await api('poll', { since: S.logAt || 0 });
+  if (BACKEND_DEAD) { if (S.pollTimer) { clearInterval(S.pollTimer); S.pollTimer = null; } return; }
   if (r.lines && r.lines.length) {
     r.lines.forEach(log);
     S.logAt = r.next;
@@ -789,7 +1145,7 @@ async function pollJob() {
     $('#bar').style.width = Math.round(r.progress * 100) + '%';
   }
   if (!r.running) {
-    clearInterval(pollTimer); pollTimer = null;
+    if (S.pollTimer) { clearInterval(S.pollTimer); S.pollTimer = null; }
     $('#start').disabled = false;
       $('#cancel').disabled = true;
     if (r.error) { setStatus('渲染失败', 'bad'); log('失败：' + r.error); }
@@ -885,35 +1241,375 @@ function bind() {
     $('#loop').textContent = '循环：' + (S.loop ? '开' : '关');
   };
 
-  const strip = $('#strip');
-  const seekFromEvent = (e) => {
-    if (!S.meta) return;
-    const rect = strip.getBoundingClientRect();
-    const pad = 10;
-    const ratio = (e.clientX - rect.left - pad) / (rect.width - pad * 2);
-    seek(Math.max(0, Math.min(1, ratio)) * S.duration);
-  };
-  strip.addEventListener('pointerdown', (e) => {
-    pause();
-    seekFromEvent(e);
-    strip.setPointerCapture(e.pointerId);
-    strip.onpointermove = seekFromEvent;
-  });
-  strip.addEventListener('pointerup', () => { strip.onpointermove = null; });
+  /* ---------------- 钢琴卷帘：缩放 / 平移 / 点音符编辑 ---------------- */
+  const roll = $('#strip');
+  const ne = $('#note-edit');
+  const rollGrip = $('#roll-grip');
+  const rollCollapseBtn = $('#roll-collapse');
+  S.notePos = null;
 
-  $('#format').onchange = async () => {
-    const f = $('#format').value;
-    S.format = f;
-    const r = await api('set_output', { path: '' });
-    $('#out-path').textContent = r.output;
-    await api('save_settings');
+  const rollMetrics = () => {
+    const rect = roll.getBoundingClientRect();
+    const { v0, v1 } = rollRange();
+    const innerW = Math.max(1, rect.width - ROLL_PAD.l - ROLL_PAD.r);
+    const innerH = Math.max(1, rect.height - ROLL_PAD.t - ROLL_PAD.b);
+    const lay = pitchLayout(innerH);
+    return { rect, v0, v1, innerW, innerH, lo: lay.lo, hi: lay.hi, rowH: lay.rowH, lay };
   };
+
+  const rollTimeAt = (clientX) => {
+    const m = rollMetrics();
+    const r = (clientX - m.rect.left - ROLL_PAD.l) / m.innerW;
+    const k = Math.max(0, Math.min(1, r));
+    return m.v0 + k * (m.v1 - m.v0);
+  };
+
+  const rollNoteAt = (clientX, clientY) => {
+    const t = rollTimeAt(clientX);
+    const m = rollMetrics();
+    const py = clientY - m.rect.top;
+    let best = null, bestD = Infinity;
+    for (const n of (S.notes || [])) {
+      if (n[2] <= 0 || t < n[0] || t >= n[1]) continue;
+      const y = m.lay.yOf(n[2]);
+      if (py >= y - m.rowH * 0.65 && py <= y + m.rowH * 0.65) {
+        const d = Math.abs(py - (y + m.rowH / 2));
+        if (d < bestD) { bestD = d; best = n; }
+      }
+    }
+    return best;
+  };
+
+  function zoomRoll(factor) {
+    const { v0, v1 } = rollRange();
+    const dur = S.duration || 1;
+    const mid = (v0 + v1) / 2;
+    let span = Math.max(1.0, Math.min(dur, (v1 - v0) * factor));
+    let a = Math.max(0, Math.min(dur - span, mid - span / 2));
+    setView(span >= dur - 0.02 ? { t0: 0, t1: 0 } : { t0: a, t1: a + span });
+    hideNoteEdit();
+    drawStrip();
+  }
+
+  /* 横向平移（滚轮）：按视窗比例走，滚一格约 18% 视窗 */
+  function panTime(notches) {
+    const { v0, v1 } = rollRange();
+    const dur = S.duration || 1;
+    const span = v1 - v0;
+    if (span >= dur - 0.02) return false;
+    const t0 = Math.max(0, Math.min(dur - span, v0 + notches * span * 0.18));
+    setView({ t0, t1: t0 + span });
+    return true;
+  }
+
+  /* 纵向平移（Shift+滚轮）：滚一格走 2 个半音 */
+  function panPitch(notches) {
+    const lay = pitchLayout(Math.max(1, roll.getBoundingClientRect().height
+      - ROLL_PAD.t - ROLL_PAD.b));
+    if (lay.visRows >= lay.rows - 0.001) return false;   // 整首都看得见，不用平移
+    const c = Math.max(lay.lo, Math.min(lay.hi, lay.center + notches * 2));
+    setView({ vcenter: c });
+    return true;
+  }
+
+  /* 横向缩放（Ctrl+滚轮）：以鼠标所在时刻为锚点 */
+  function zoomTimeAt(clientX, factor) {
+    const m = rollMetrics();
+    const t = rollTimeAt(clientX);
+    const dur = S.duration || 1;
+    const span = Math.max(1.0, Math.min(dur, (m.v1 - m.v0) * factor));
+    let a = t - (t - m.v0) * (span / Math.max(0.001, m.v1 - m.v0));
+    a = Math.max(0, Math.min(dur - span, a));
+    setView(span >= dur - 0.02 ? { t0: 0, t1: 0 } : { t0: a, t1: a + span });
+  }
+
+  /* 纵向缩放（Alt+滚轮）：以鼠标所在音高为锚点，缩放后它仍停在原处 */
+  function zoomPitchAt(clientY, factor) {
+    const rect = roll.getBoundingClientRect();
+    const innerH = Math.max(1, rect.height - ROLL_PAD.t - ROLL_PAD.b);
+    const lay = pitchLayout(innerH);
+    const y = Math.max(ROLL_PAD.t, Math.min(ROLL_PAD.t + innerH, clientY - rect.top));
+    const p = lay.pitchAt(y);
+    const z = Math.max(1, Math.min(12, (Number((S.view || {}).vzoom) || 1) * factor));
+    setView({ vzoom: z });
+    const lay2 = pitchLayout(innerH);
+    const c = p + 0.5 + (y - lay2.mid) / lay2.rowH;
+    setView({ vcenter: Math.max(lay2.lo, Math.min(lay2.hi, c)) });
+  }
+
+  function hideNoteEdit() {
+    S.noteSel = null;
+    if (ne) { ne.classList.remove('on'); ne.innerHTML = ''; }
+    drawStrip();
+  }
+
+  async function applyNoteMouth(note, v) {
+    const before = snapshot();
+    const r = (v === 'auto')
+      ? await api('remove_override', { t: note[0] })
+      : await api('set_override', { t: note[0], shape: v, hold: false, end: note[1] });
+    if (!r || !r.ok) { log('改口型失败：' + ((r && r.error) || '')); return; }
+    if (v === 'auto' && !r.replaced && !(r.overrides || []).length) {
+      log('这个音符本来就没有手动口型');
+    }
+    S.overrides = r.overrides || [];
+    if (v !== 'auto') {
+      S.undo.push(before);
+      if (S.undo.length > 100) S.undo.shift();
+      S.redo = [];
+    }
+    await prepare();
+    log(`音符「${note[3] || noteName(note[2])}」口型 → ${v === 'auto' ? '自动' : v}`);
+    if (S.notePos) openNoteEdit(note, S.notePos.x, S.notePos.y);
+  }
+
+  async function applyNoteEye(note, v) {
+    const r = (v === 'auto')
+      ? await api('remove_eye_override', { start: note[0] })
+      : await api('set_eye_override', { start: note[0], end: note[1], state: v });
+    if (!r || !r.ok) { log('改眼睛失败：' + ((r && r.error) || '')); return; }
+    S.eyeOverrides = r.eye_overrides || [];
+    await prepare();
+    log(`音符「${note[3] || noteName(note[2])}」眼睛 → `
+        + (v === 'auto' ? '自动' : (v === 'closed' ? '闭眼' : '睁眼')));
+    if (S.notePos) openNoteEdit(note, S.notePos.x, S.notePos.y);
+  }
+
+  function openNoteEdit(note, cx, cy) {
+    if (!ne) return;
+    S.noteSel = note;
+    S.notePos = { x: cx, y: cy };
+    const [a, b, p, text] = note;
+    const curM = mouthOverrideAt(note);
+    const curE = eyeOverrideAt(note);
+    ne.innerHTML = '';
+    const head = el('div', 'ne-head');
+    head.appendChild(el('b', null, `${text || '—'} · ${noteName(p)}`));
+    head.appendChild(el('span', 'ne-meta', `${(b - a).toFixed(2)}s · ${a.toFixed(2)}s 起`));
+    const close = el('button', 'ne-close', '✕');
+    close.onclick = hideNoteEdit;
+    head.appendChild(close);
+    ne.appendChild(head);
+
+    const rowM = el('div', 'ne-row');
+    rowM.appendChild(el('span', 'ne-k', '口型'));
+    const btnsM = el('div', 'ne-btns');
+    const curShape = curM ? curM.shape : 'auto';
+    [['auto', '自动'], ['closed', '闭嘴'], ['A', 'A'], ['I', 'I'],
+     ['U', 'U'], ['E', 'E'], ['O', 'O']].forEach(([v, lab]) => {
+      const btn = el('button', curShape === v ? 'on' : '', lab);
+      btn.onclick = () => applyNoteMouth(note, v);
+      btnsM.appendChild(btn);
+    });
+    rowM.appendChild(btnsM);
+    ne.appendChild(rowM);
+
+    const rowE = el('div', 'ne-row');
+    rowE.appendChild(el('span', 'ne-k', '眼睛'));
+    const btnsE = el('div', 'ne-btns');
+    const curEye = curE ? curE.state : 'auto';
+    [['auto', '自动'], ['open', '睁眼'], ['closed', '闭眼']].forEach(([v, lab]) => {
+      const btn = el('button', curEye === v ? 'on' : '', lab);
+      btn.onclick = () => applyNoteEye(note, v);
+      btnsE.appendChild(btn);
+    });
+    rowE.appendChild(btnsE);
+    ne.appendChild(rowE);
+    ne.appendChild(el('div', 'hint', '只改这一个音符；「自动」= 用时间轴 / 发力闭眼的结果'));
+    ne.classList.add('on');
+
+    const bar = $('#timeline-bar');
+    const barRect = bar.getBoundingClientRect();
+    const rollRect = roll.getBoundingClientRect();
+    const relX = cx - barRect.left;
+    const relY = cy - barRect.top;
+    const h = ne.offsetHeight || 130;
+    const rollTopRel = rollRect.top - barRect.top;
+    // 优先放在音符上方，放不下就放下方；始终留在卷帘区域里，别去盖参数卡
+    let top = relY - h - 12;
+    if (top < rollTopRel + 4) top = relY + 16;
+    top = Math.max(rollTopRel + 4,
+                   Math.min(rollTopRel + rollRect.height - h - 4, top));
+    if (top < 4) top = 4;
+    ne.style.left = Math.max(8, Math.min(barRect.width - 330, relX - 50)) + 'px';
+    ne.style.top = top + 'px';
+    drawStrip();
+  }
+
+  let rollDrag = null;
+  roll.addEventListener('pointerdown', (e) => {
+    if (!S.meta) return;
+    pause();
+    const r = rollRange();
+    rollDrag = { x: e.clientX, v0: r.v0, v1: r.v1, moved: false };
+    try { roll.setPointerCapture(e.pointerId); } catch (err) { }
+  });
+  roll.addEventListener('pointermove', (e) => {
+    if (!rollDrag) return;
+    const dx = e.clientX - rollDrag.x;
+    if (!rollDrag.moved && Math.abs(dx) < 5) return;
+    rollDrag.moved = true;
+    const m = rollMetrics();
+    const span = rollDrag.v1 - rollDrag.v0;
+    const dt = (-dx / m.innerW) * span;
+    const dur = S.duration || 1;
+    let t0 = rollDrag.v0 + dt;
+    t0 = Math.max(0, Math.min(dur - span, t0));
+    setView({ t0, t1: t0 + span });
+    ne.classList.remove('on');
+    drawStrip();
+  });
+  roll.addEventListener('pointerup', (e) => {
+    if (!rollDrag) return;
+    const moved = rollDrag.moved;
+    rollDrag = null;
+    if (moved) return;
+    const note = rollNoteAt(e.clientX, e.clientY);
+    if (note) openNoteEdit(note, e.clientX, e.clientY);
+    else { hideNoteEdit(); seek(rollTimeAt(e.clientX)); }
+  });
+  roll.addEventListener('wheel', (e) => {
+    if (!S.meta) return;
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? 100 : 1);
+    const notches = (e.deltaY * unit) / 100;
+    if (!notches) return;
+    let changed = true;
+    if (e.ctrlKey || e.metaKey) {
+      zoomTimeAt(e.clientX, notches < 0 ? 0.82 : 1 / 0.82);   // 向上滚=放大（视窗变窄）
+    } else if (e.altKey) {
+      zoomPitchAt(e.clientY, notches < 0 ? 1.25 : 1 / 1.25);
+    } else if (e.shiftKey) {
+      changed = panPitch(-notches);
+    } else {
+      // 触控板横向滑动也认：deltaX 更大就按横向算
+      const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      changed = panTime((d * unit) / 100);   // 向下滚 / 右滑 = 往时间后面走
+    }
+    if (!changed) return;
+    ne.classList.remove('on');
+    drawStrip();
+  }, { passive: false });
+  // 双击音符 = 选中它（不再双击回到全曲；要复位用「全曲」按钮）
+  roll.addEventListener('dblclick', (e) => {
+    const note = rollNoteAt(e.clientX, e.clientY);
+    if (note) openNoteEdit(note, e.clientX, e.clientY);
+  });
+  const fitBtn = $('#roll-fit');
+  if (fitBtn) fitBtn.onclick = () => { setView({ t0: 0, t1: 0, vzoom: 1, vcenter: null }); hideNoteEdit(); };
+  const zin = $('#roll-zoom-in');
+  if (zin) zin.onclick = () => zoomRoll(0.65);
+  const zout = $('#roll-zoom-out');
+  if (zout) zout.onclick = () => zoomRoll(1.55);
+
+  /* ---------------- 卷帘高度：拖把手调高矮 / 一键收起 ---------------- */
+  const ROLL_MIN = 140;
+  const ROLL_DEF = 280;
+  const ROLL_CHROME = 96;        // 卡片头部 + 把手 + 内边距（实测值，量不到时兜底）
+  const WORKSPACE_MIN = 230;     // 顶栏下方至少留给「素材行 + 预览」
+
+  /* 上限按窗口实测算：把顶栏/底栏/内边距/间距/工作区最小高度都扣掉，
+     剩下的才给卷帘。窗口拉高可以拖更大，窗口变矮会自动收回。 */
+  const rollMax = () => {
+    const app = $('.app');
+    const top = $('.topbar');
+    const dock = $('.dock');
+    const card = $('#timeline-bar');
+    const cw = roll.getBoundingClientRect().height;
+    const chrome = cw > 8
+      ? Math.max(ROLL_CHROME, card.getBoundingClientRect().height - cw)
+      : ROLL_CHROME;
+    const cs = app ? getComputedStyle(app) : null;
+    const pad = cs ? parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) : 30;
+    const gap = cs ? (parseFloat(cs.rowGap) || 0) : 12;
+    const topH = top ? top.getBoundingClientRect().height : 74;
+    const dockH = dock ? dock.getBoundingClientRect().height : 176;
+    const avail = window.innerHeight - topH - dockH - pad - gap * 3 - WORKSPACE_MIN - chrome;
+    return Math.max(ROLL_MIN, Math.round(Math.min(700, avail)));
+  };
+  const rollStore = () => {
+    try { return JSON.parse(localStorage.getItem('lipsync.roll') || '{}') || {}; } catch (err) { return {}; }
+  };
+  const rollSave = (obj) => {
+    try {
+      localStorage.setItem('lipsync.roll', JSON.stringify(Object.assign({}, rollStore(), obj)));
+    } catch (err) { }
+  };
+  const rollPref = rollStore();
+  let rollH = Math.max(ROLL_MIN, Math.min(rollMax(), Number(rollPref.h) || ROLL_DEF));
+  let rollFolded = !!rollPref.collapsed;
+
+  function syncRollHeight() {
+    rollH = Math.max(ROLL_MIN, Math.min(rollMax(), Number(rollH) || ROLL_DEF));
+    roll.style.height = rollFolded ? '0px' : rollH + 'px';
+    $('#timeline-bar').classList.toggle('collapsed', rollFolded);
+    if (rollCollapseBtn) rollCollapseBtn.textContent = rollFolded ? '展开 ▴' : '收起 ▾';
+    if (!rollFolded) drawStrip();
+    requestFrame(true);   // 舞台高度变了，预览图重新按新空间缩放
+  }
+
+  let gripDrag = null;
+  if (rollGrip) {
+    rollGrip.addEventListener('pointerdown', (e) => {
+      if (rollFolded) return;
+      pause();
+      gripDrag = { y: e.clientY, h: rollH };
+      rollGrip.classList.add('dragging');
+      try { rollGrip.setPointerCapture(e.pointerId); } catch (err) { }
+      e.preventDefault();
+    });
+    rollGrip.addEventListener('pointermove', (e) => {
+      if (!gripDrag) return;
+      const dy = e.clientY - gripDrag.y;
+      if (!dy) return;
+      rollH = Math.max(ROLL_MIN, Math.min(rollMax(), gripDrag.h - dy));   // 往上拖 = 变高
+      roll.style.height = rollH + 'px';
+      ne.classList.remove('on');   // 浮层位置会失效，先收掉
+      drawStrip();
+    });
+    const endGrip = () => {
+      if (!gripDrag) return;
+      gripDrag = null;
+      rollGrip.classList.remove('dragging');
+      rollSave({ h: rollH });
+      drawStrip();
+      requestFrame(true);
+    };
+    rollGrip.addEventListener('pointerup', endGrip);
+    rollGrip.addEventListener('pointercancel', endGrip);
+    // 双击把手 = 收起/展开（和右上角按钮一样）
+    rollGrip.addEventListener('dblclick', () => {
+      if (rollCollapseBtn) rollCollapseBtn.click();
+    });
+  }
+  if (rollCollapseBtn) {
+    rollCollapseBtn.onclick = () => {
+      rollFolded = !rollFolded;
+      hideNoteEdit();
+      syncRollHeight();
+      rollSave({ collapsed: rollFolded, h: rollH });
+      log(rollFolded ? '卷帘已收起；点「展开」随时打开' : '卷帘已展开');
+    };
+  }
+  syncRollHeight();
+  // 窗口尺寸变化时重新夹紧高度（拖动窗口会连发 resize，做点防抖）
+  let rollResizeTimer = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(rollResizeTimer);
+    rollResizeTimer = setTimeout(syncRollHeight, 140);
+  });
+
   $('#save-as').onclick = async () => {
     const r = await api('pick', { kind: 'output' });
     if (!r.ok || !r.path) return;
     const s = await api('set_output', { path: r.path });
     $('#out-path').textContent = s.output;
+    if (s.note) log('输出路径：' + s.note);
   };
+  const srtBtn = $('#srt-export');
+  if (srtBtn) srtBtn.onclick = () => openSrtExport();
+  const mouthBtn = $('#mouth-export');
+  if (mouthBtn) mouthBtn.onclick = () => openMouthExport();
   $('#log-toggle').onclick = () => {
     const box = $('#log');
     const hidden = box.classList.toggle('hide');
@@ -959,6 +1655,19 @@ function bind() {
   const beat = () => fetch('/api/ping').catch(() => {});
   beat();
   setInterval(beat, 2000);
+  // 后台窗口的定时器会被浏览器降频（最慢一分钟一次），服务端看门狗会误判成
+  // 「窗口已关」把进程杀掉 —— 渲染跑到一半界面就卡死了。所以这些都补一次心跳。
+  let lastBeat = 0;
+  const beatSoon = () => {
+    const now = Date.now();
+    if (now - lastBeat < 1500) return;
+    lastBeat = now;
+    beat();
+  };
+  document.addEventListener('visibilitychange', beatSoon);
+  window.addEventListener('focus', beatSoon);
+  ['pointerdown', 'keydown', 'wheel'].forEach((ev) =>
+    window.addEventListener(ev, beatSoon, { passive: true }));
 }
 
 function fillPresets(names) {
@@ -985,14 +1694,7 @@ async function boot() {
   S.spec = b.spec || {};
   S.adv = b.advanced || {};
   fillPresets(b.presets);
-  const fmt = $('#format');
-  fmt.innerHTML = '';
-  for (const f of b.formats || []) {
-    const o = el('option', null, f);
-    o.value = f;
-    fmt.appendChild(o);
-  }
-  fmt.value = b.format || (b.formats || [])[0];
+  updateFormatHint();
   $('#out-path').textContent = b.output || '—';
   $('#title').textContent = b.title || '自动对口型';
   renderAssets();
@@ -1318,6 +2020,8 @@ async function openProject() {
   const b = s.boot;
   S.spec = b.spec || {};
   S.adv = b.advanced || {};
+  S.format = b.format || S.format;   // 工程里存了格式，别让底部提示与高级区下拉对不上
+  updateFormatHint();
   renderAssets();
   renderParams();
   log('工程已打开：' + r.path);
@@ -1343,6 +2047,8 @@ function bindExtra() {
   $('#proj-save').onclick = saveProject;
   $('#proj-open').onclick = openProject;
   $('#btn-tracks').onclick = openTracks;
+  const chip = $('#cur-track');
+  if (chip) chip.onclick = openTracks;   // 顶栏轨道标签也能点开选择
   $('#btn-shapes').onclick = openShapes;
   $('#btn-modmap').onclick = openModMap;
   $('#preset-import').onclick = async () => {
@@ -1408,6 +2114,7 @@ function bindExtra() {
   $('#bg-reset').onclick = async () => {
     await api('reset_bg');
     S.adv.bg_dx = '0'; S.adv.bg_dy = '0'; S.adv.bg_scale = '100';
+    S.adv.bg_fit = '铺满';   // 后端也改了，不回写会在下次改参数时被打回
     syncBgInputs();
     commitDrag(0);
     requestFrame(true);
@@ -1513,6 +2220,7 @@ function applyMetaExtras(m) {
     tr.textContent = m.tracks && m.tracks.length > 1
       ? `轨道（${m.track_index + 1}/${m.tracks.length}）…` : '轨道…';
   }
+  updateTrackChip(m);
   if (m.demo) {
     setStatus('演示模式：没有乐谱，口型循环', 'warn');
     $('#start').disabled = true;
@@ -1528,6 +2236,315 @@ function applyMetaExtras(m) {
 }
 
 /* ================= 轨道选择 ================= */
+
+/* 顶栏「当前轨道」：选完轨道立刻能看见，点一下还能再换 */
+function updateTrackChip(m) {
+  const chip = $('#cur-track');
+  if (!chip) return;
+  const list = (m && m.tracks) || [];
+  if (!list.length) {
+    chip.hidden = true;
+    chip.textContent = '';
+    return;
+  }
+  const idx = Number(m.track_index) || 0;
+  const t = list.find((x) => x.index === idx) || {};
+  const nm = t.name || `轨道 ${idx + 1}`;
+  chip.hidden = false;
+  chip.textContent = list.length > 1
+    ? `当前轨道：${nm}（${idx + 1}/${list.length}）`
+    : `当前轨道：${nm}`;
+  const tip = [m.track, t.singer, t.notes ? `${t.notes} 个音符` : '']
+    .filter(Boolean).join(' · ');
+  chip.title = list.length > 1 ? `${tip}（点这里切换）` : tip;
+}
+
+
+/* 只导出嘴：给 AE / 剪映 / PR 当合成素材。逐项关掉我们这边的动画。 */
+async function openMouthExport() {
+  const info = await api('mouth_export_info');
+  if (!info || info.ok === false) { log('导不出：' + ((info && info.error) || '未知错误')); return; }
+  if (!info.available) { log('导不出单独的嘴：' + (info.reason || '')); return; }
+
+  const effects = info.effects || [];
+  const checked = {};
+  effects.forEach((e) => { checked[e.key] = !!e.on; });
+  let crop = false;
+  let codec = 'prores';
+  let cropInfo = info.crop || null;
+
+  const stem = (() => {
+    const cur = ($('#out-path') || {}).textContent || '';
+    const base = cur.split(/[\\/]/).pop() || '成片';
+    return base.replace(/\.[^.]+$/, '').replace(/_对口型$/, '') || '成片';
+  })();
+  const outName = () => {
+    let n = stem + '_嘴';
+    if (crop && cropInfo) {
+      const w = cropInfo[2] - cropInfo[0], h = cropInfo[3] - cropInfo[1];
+      n += `_${w}x${h}_x${cropInfo[0]}_y${cropInfo[1]}`;
+    }
+    return n + '.mov';
+  };
+
+  let outLine = null;
+  let refreshInfo = null;
+
+  modal('导出嘴（给 AE / 剪映合成）',
+    '只导出嘴这一层，透明底，立绘和背景都不出。下面每一项是「现在会烘焙进嘴里的动画」，'
+    + '关掉它这次导出就不带——你在 AE 里自己做动作时，应该把跟随身体的都关掉。',
+    (body) => {
+      const list = el('div', 'mouth-fx');
+      effects.forEach((e) => {
+        const row = el('div', 'mouth-fx-row');
+        const left = el('div', 'mouth-fx-k');
+        left.append(el('div', 't', e.label), el('div', 'd', e.detail || ''));
+        const sw = el('button', 'clay-switch tiny');
+        sw.setAttribute('aria-checked', String(checked[e.key]));
+        sw.onclick = () => {
+          checked[e.key] = !checked[e.key];
+          sw.setAttribute('aria-checked', String(checked[e.key]));
+          row.classList.toggle('off', !checked[e.key]);
+          if (refreshInfo) refreshInfo();
+        };
+        row.classList.toggle('off', !checked[e.key]);
+        row.append(left, sw);
+        list.appendChild(row);
+      });
+      body.appendChild(list);
+
+      const quick = el('div', 'srt-row');
+      quick.appendChild(el('span', 'k', '快捷'));
+      const qbtns = el('div', 'srt-btns');
+      const allOff = el('button', '', '全部关闭');
+      allOff.onclick = () => {
+        effects.forEach((e, i) => {
+          checked[e.key] = false;
+          const row = list.children[i];
+          row.classList.add('off');
+          row.querySelector('.clay-switch').setAttribute('aria-checked', 'false');
+        });
+        if (refreshInfo) refreshInfo();
+      };
+      const allOn = el('button', '', '恢复工程设置');
+      allOn.onclick = () => {
+        effects.forEach((e, i) => {
+          checked[e.key] = !!e.on;
+          const row = list.children[i];
+          row.classList.toggle('off', !e.on);
+          row.querySelector('.clay-switch').setAttribute('aria-checked', String(!!e.on));
+        });
+        if (refreshInfo) refreshInfo();
+      };
+      qbtns.append(allOff, allOn);
+      quick.appendChild(qbtns);
+      body.appendChild(quick);
+
+      const r2 = el('div', 'srt-row');
+      r2.appendChild(el('span', 'k', '范围'));
+      const rbtns = el('div', 'srt-btns');
+      const mkRange = (v, lab) => {
+        const b = el('button', v === (crop ? 'crop' : 'full') ? 'on' : '', lab);
+        b.dataset.range = v;
+        b.onclick = () => {
+          crop = v === 'crop';
+          rbtns.querySelectorAll('button').forEach((x) => {
+            x.classList.toggle('on', x.dataset.range === (crop ? 'crop' : 'full'));
+          });
+          if (outLine) outLine.textContent = '输出：' + outName();
+        };
+        rbtns.appendChild(b);
+      };
+      mkRange('full', `全画布 ${info.canvas ? info.canvas[0] + '×' + info.canvas[1] : ''}`);
+      if (cropInfo) {
+        const w = cropInfo[2] - cropInfo[0], h = cropInfo[3] - cropInfo[1];
+        mkRange('crop', `裁到嘴部 ${w}×${h} @ (${cropInfo[0]},${cropInfo[1]})`);
+      }
+      r2.appendChild(rbtns);
+      body.appendChild(r2);
+
+      const r3 = el('div', 'srt-row');
+      r3.appendChild(el('span', 'k', '编码'));
+      const cbtns = el('div', 'srt-btns');
+      [['prores', 'ProRes 4444（AE/PR 稳）'], ['qtrle', 'qtrle（体积小）']].forEach(([v, lab]) => {
+        const b = el('button', v === codec ? 'on' : '', lab);
+        b.dataset.codec = v;
+        b.onclick = () => {
+          codec = v;
+          cbtns.querySelectorAll('button').forEach((x) => {
+            x.classList.toggle('on', x.dataset.codec === v);
+          });
+        };
+        cbtns.appendChild(b);
+      });
+      r3.appendChild(cbtns);
+      body.appendChild(r3);
+
+      let infoTimer = null;
+      refreshInfo = () => {
+        clearTimeout(infoTimer);
+        infoTimer = setTimeout(async () => {
+          const dis = effects.filter((e) => !checked[e.key]).map((e) => e.key);
+          const ni = await api('mouth_export_info', { disable: dis });
+          if (ni && ni.ok && ni.available && ni.crop) {
+            cropInfo = ni.crop;
+            const w = cropInfo[2] - cropInfo[0], h = cropInfo[3] - cropInfo[1];
+            const cb = [...rbtns.querySelectorAll('button')].find(
+              (b) => b.dataset.range === 'crop');
+            if (cb) cb.textContent = `裁到嘴部 ${w}×${h} @ (${cropInfo[0]},${cropInfo[1]})`;
+          }
+          if (outLine) outLine.textContent = '输出：' + outName();
+        }, 260);
+      };
+
+      outLine = el('div', 'hint mouth-out', '输出：' + outName());
+      body.appendChild(outLine);
+      if (!cropInfo) {
+        body.appendChild(el('div', 'hint', '（这条时间轴算不出嘴部范围，只能导全画布）'));
+      }
+      body.appendChild(el('div', 'hint',
+        '提示：要自己在 AE 里动身体，就「全部关闭」——嘴只做口型开合、位置固定，'
+        + '你在那边把它 parent 到脸上；如果 AE 里身体是静止立绘，就保持开启，位置就是对的。'));
+    },
+    async () => {
+      const disable = effects.filter((e) => !checked[e.key]).map((e) => e.key);
+      await start(false, { mouth_only: true, disable, crop, codec });
+    }, '开始导出');
+}
+
+function openSrtExport() {
+  if (!S.meta || !S.duration) { log('还没有素材/乐谱，导不出字幕'); return; }
+  const tracks = (S.meta.tracks || []);
+  if (!tracks.length) { log('这个工程没有可导出的轨道'); return; }
+
+  let mode = 'line';        // line=按句合并；syllable=每个音符一条
+  let gap = '0.3';
+  let space = false;
+  let track = (typeof S.meta.track_index === 'number' ? S.meta.track_index : 0);
+  let box = null;
+  let caseEl = null;
+  let gapTimer = null;
+
+  const trackLabel = (i) => {
+    const t = tracks.find((x) => x.index === i);
+    if (!t) return '轨道 ' + (i + 1);
+    return `${t.name}${t.singer ? ' · ' + t.singer : ''}（${t.notes} 音符 · ${Math.round(t.duration)}s）`;
+  };
+
+  const refresh = async () => {
+    if (!caseEl) return;
+    caseEl.style.color = '';
+    caseEl.textContent = '正在算…';
+    const r = await api('srt_preview', {
+      track, mode, gap: parseFloat(gap) || 0.3, space,
+    });
+    if (!caseEl) return;
+    if (!r.ok) {
+      caseEl.style.color = '#c0392b';
+      caseEl.textContent = '这条轨道导不出字幕：' + (r.error || '没有歌词');
+      return;
+    }
+    const sample = (r.sample && r.sample[0]) ? `，例如「${r.sample[0]}」` : '';
+    caseEl.textContent = `${trackLabel(track)} → ${r.count} 条（${r.first}s–${r.last}s）${sample}`;
+  };
+
+  const pickMode = (val) => {
+    mode = val;
+    if (box) {
+      box.querySelectorAll('[data-srt-mode]').forEach((b) => {
+        b.classList.toggle('on', b.dataset.srtMode === val);
+      });
+    }
+    refresh();
+  };
+
+  modal('导出字幕 SRT',
+    '歌词一律用工程里写的原文（罗马音就是罗马音），时间和成片用同一套校准结果。',
+    (body) => {
+      box = body;
+      const r1 = el('div', 'srt-row');
+      r1.appendChild(el('span', 'k', '模式'));
+      const btns = el('div', 'srt-btns');
+      [['line', '按句合并（推荐）'], ['syllable', '逐音节（每音符一条）']].forEach(([v, lab]) => {
+        const b = el('button', v === mode ? 'on' : '', lab);
+        b.dataset.srtMode = v;
+        b.onclick = () => pickMode(v);
+        btns.appendChild(b);
+      });
+      r1.appendChild(btns);
+      body.appendChild(r1);
+
+      const r0 = el('div', 'srt-row srt-row-top');
+      r0.appendChild(el('span', 'k', '轨道'));
+      const list = el('div', 'srt-tracks');
+      tracks.forEach((t) => {
+        const item = el('div', 'track-item' + (t.index === track ? ' on' : ''));
+        const radio = el('div', null, t.index === track ? '●' : '○');
+        const mid = el('div');
+        mid.append(el('div', null, `${t.index + 1}. ${t.name}`),
+                   el('div', 'meta',
+                      `${t.singer || '无音色'} · ${t.notes} 音符 · ${Math.round(t.duration)}s` +
+                      (t.index === S.meta.track_index ? ' · 当前轨道' : '')));
+        item.append(radio, mid, el('div', 'hint', ''));
+        item.onclick = () => {
+          track = t.index;
+          [...list.children].forEach((c) => {
+            c.classList.remove('on');
+            c.firstChild.textContent = '○';
+          });
+          item.classList.add('on');
+          radio.textContent = '●';
+          refresh();
+        };
+        list.appendChild(item);
+      });
+      r0.appendChild(list);
+      body.appendChild(r0);
+      // 选中的那条如果在列表外面，先滚到可见位置（否则不知道在导哪条轨道）
+      requestAnimationFrame(() => {
+        const on = list.querySelector('.track-item.on');
+        if (on) on.scrollIntoView({ block: 'nearest' });
+      });
+
+      const r2 = el('div', 'srt-row');
+      r2.appendChild(el('span', 'k', '断句'));
+      const gi = el('input', 'clay-input');
+      gi.type = 'text'; gi.value = gap; gi.style.width = '70px';
+      gi.oninput = () => {
+        gap = gi.value;
+        clearTimeout(gapTimer);
+        gapTimer = setTimeout(refresh, 400);
+      };
+      r2.append(gi, el('span', 'hint', '停顿超过这么多秒就断成下一条（按句模式有效）'));
+      body.appendChild(r2);
+
+      const r3 = el('label', 'ck-row');
+      const sw = el('button', 'clay-switch tiny');
+      sw.setAttribute('aria-checked', 'false');
+      sw.onclick = () => {
+        space = !space;
+        sw.setAttribute('aria-checked', String(space));
+        refresh();
+      };
+      r3.append(sw, el('span', null, '音节之间加空格（交给 AI 再匹配时建议开）'));
+      body.appendChild(r3);
+
+      caseEl = el('div', 'hint srt-case', '');
+      body.appendChild(caseEl);
+      refresh();
+    },
+    async () => {
+      const p = await pickPath('subtitle_out');
+      if (!p) return;
+      const r = await api('export_srt', {
+        path: p, mode, gap: parseFloat(gap) || 0.3, space, track,
+      });
+      if (!r.ok) { log('导出字幕失败：' + (r.error || '')); return; }
+      log(`已导出字幕 ${r.count} 条（${r.mode === 'syllable' ? '逐音节' : '按句'}，`
+          + `轨道「${trackLabel(track)}」，${r.first}s–${r.last}s）：` + r.path);
+      setStatus('字幕已导出');
+    }, '选择位置并导出');
+}
 
 function openTracks() {
   if (!S.meta || !S.meta.tracks || S.meta.tracks.length < 2) {
@@ -1560,12 +2577,14 @@ function openTracks() {
       });
     },
     async () => {
-      await api('set_track', { index: picked });
+      const r = await api('set_track', { index: picked });
       const b = await api('boot');
       S.spec = b.spec;
       renderAssets();
       await prepare();
-      log('已切换到轨道 ' + (picked + 1));
+      if (r && r.output) $('#out-path').textContent = r.output;
+      log(`已切换到轨道 ${picked + 1}${r && r.track ? `「${r.track}」` : ''}`
+          + '，输出名已跟着轨道改');
     }, '用这条轨道');
 }
 
@@ -1575,9 +2594,19 @@ const MOD_SRC = [['velocity', '音符力度'], ['dynamics', '力度'], ['loudnes
                  ['pitch', '音高'], ['opening', '口型开合'], ['tension', '张力'],
                  ['breathiness', '气声'], ['accent', '重音'], ['pitchBend', '弯音']];
 
+/* 前端的 S.adv 会被 applyParams() 全量提交给后端，所以任何「后端改了 advanced」
+   的操作都必须回写 S.adv，否则下一次点任何参数（比如应用建议值）就会把它覆盖回去。 */
+function currentModLinks() {
+  const raw = S.adv ? S.adv.mod_links : null;
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string' && raw.trim()) {
+    try { return JSON.parse(raw); } catch (e) { /* 坏 JSON 当空 */ }
+  }
+  return Array.isArray(S.bootModLinks) ? S.bootModLinks : [];
+}
+
 function openModMap() {
-  const cur = (S.bootModLinks && S.bootModLinks.length) ? S.bootModLinks
-    : (S.adv.mod_links ? JSON.parse(S.adv.mod_links) : []);
+  const cur = currentModLinks();
   let links = JSON.parse(JSON.stringify(cur));
   const params = (S.meta && S.meta.params) || [];
   const srcOpts = MOD_SRC.slice();
@@ -1627,8 +2656,11 @@ function openModMap() {
     async () => {
       const r = await api('set_mod_links', { links });
       S.bootModLinks = r.links;
+      // 关键：回写 S.adv，否则下一次 applyParams() 会用旧映射覆盖掉刚设的
+      S.adv.mod_links = JSON.stringify(r.links);
       await api('save_settings');
       await prepare();
+      refreshModSummary();
       log('参数映射已更新：' + (r.links.length ? r.links.length + ' 条' : '无'));
     });
 }
@@ -1688,6 +2720,8 @@ async function openShapes() {
         const r = await api('add_custom_shape', { name: nm.value.trim(), path: chosen });
         if (r.ok) {
           pending = r.shapes;
+          // 后端已改 spec，前端跟着改，否则下次 set_spec() 会把新口型覆盖掉
+          S.spec.custom_shapes = r.shapes;
           added[nm.value.trim()] = true;
           nm.value = '';
           chosen = '';
@@ -1720,7 +2754,13 @@ async function openShapes() {
       body.append(sec1, sec2);
     },
     async () => {
-      await api('set_mouth_scales', { scales: newScales });
+      // 删掉的自定义口型要真的落到后端（否则只在弹窗里消失）
+      for (const name of Object.keys(custom)) {
+        if (!(name in pending)) await api('remove_custom_shape', { name });
+      }
+      const ms = await api('set_mouth_scales', { scales: newScales });
+      if (ms.ok) S.adv.mouth_scales = JSON.stringify(ms.scales);
+      S.spec.custom_shapes = pending;
       await api('save_settings');
       await prepare();
       log('口型设置已更新');
@@ -1794,18 +2834,26 @@ async function handleDrop(files) {
         log('忽略：这是预览画面，不是素材文件');
         continue;
       }
-      // ② 嘴零件（a1 / E2 / 闭嘴）：只登记口型文件夹，绝不占立绘
+      // ② 嘴零件（a1 / E2 / 闭嘴）：交给后端统一收进「口型」文件夹，绝不占立绘
       if (/^(a|i|u|e|o|closed|闭嘴|闭口)[0-9]*$/i.test(stem)) {
-        await setAsset('mouth', up.path);
-        log('已作为口型零件导入（使用所在文件夹的全部口型）');
+        const gm = await api('apply_group', { path: up.path });
+        if (gm && gm.ok !== false) {
+          S.spec = gm.spec;
+          renderAssets();
+          scheduleApply(true);
+          log('已收进口型文件夹（当前共 ' + (gm.mouth_count || 0) + ' 个口型）');
+        }
         continue;
       }
       // ③ 其余按命名找整组（睁眼/闭眼 + 张嘴a/i/u/e/o）
       const g = await api('apply_group', { path: up.path });
-      if (g.ok === false) { log(g.error || '导入失败'); continue; }
+      if (!g || g.ok === false) {
+        log((g && g.error) || '导入失败（服务没返回结果，看看启动器窗口里的报错）');
+        continue;
+      }
       if (g.mouth_only) {
         await setAsset('mouth', up.path);
-        log('已作为口型零件导入');
+        log('已收进口型文件夹（当前共 ' + (g.mouth_count || 0) + ' 个口型）');
         continue;
       }
       if (g.grouped) {
@@ -1815,7 +2863,7 @@ async function handleDrop(files) {
         log('已按命名自动补齐整组：' + f.name);
       } else {
         await setAsset('character', up.path);
-        log('已作为立绘导入，并自动配对同目录素材');
+        log('已换成立绘：' + f.name + '（这张没配成套的整图，自动用贴嘴模式）');
       }
     } else if (kind === 'midi') {
       await setAsset('midi', up.path);
@@ -1841,6 +2889,8 @@ function bindDrop() {
   });
   document.addEventListener('dragover', (e) => {
     e.preventDefault();
+    const t = Array.from((e.dataTransfer && e.dataTransfer.types) || []);
+    if (t.includes('Files')) S.innerDrag = false;   // 真有文件进来，内部拖拽标记作废
     document.body.classList.add('dragging');
   });
   document.addEventListener('dragleave', (e) => {
@@ -1852,12 +2902,31 @@ function bindDrop() {
     const dt = e.dataTransfer;
     // 只认"从窗口外拖进来的文件"：内部拖拽、页面内 HTML/URL 一律忽略
     const types = dt ? Array.from(dt.types || []) : [];
-    const fromPage = S.innerDrag || types.includes('text/html') ||
-                     types.includes('text/uri-list') || types.includes('text/plain');
-    if (fromPage && !types.includes('Files')) return;
-    if (S.innerDrag) { S.innerDrag = false; log('忽略：这是预览画面，不是要导入的文件'); return; }
+    const hasFiles = types.includes('Files');
+    if (!hasFiles && (S.innerDrag || types.includes('text/html') ||
+                      types.includes('text/uri-list') || types.includes('text/plain'))) return;
+    // 真有文件进来：之前"拖了预览图"的标记一律作废。
+    // 以前这个标记一旦因为 dragend 没触发而卡住，后面所有拖入都会被当成
+    // 「这是预览画面」静默丢掉 —— 表现就是「换了立绘没反应」。
+    S.innerDrag = false;
     const items = dt ? dt.files : null;
-    if (!items || !items.length) return;
+    if (!items || !items.length) {
+      // 拖的是文件夹：浏览器不给完整路径，只能引导去用文件夹选择
+      let hasDir = false;
+      try {
+        hasDir = Array.from(dt.items || []).some((it) => {
+          const en = it && it.webkitGetAsEntry && it.webkitGetAsEntry();
+          return en && en.isDirectory;
+        });
+      } catch (err) { hasDir = false; }
+      if (hasDir) {
+        log('拖文件夹拿不到里面的路径：口型请点「口型」那一行的「文件夹…」，'
+            + '整套素材请点顶部「① 选择项目文件夹」');
+      } else {
+        log('没有收到文件：拖的时候选图片/音频/midi 文件本身，不要拖文件夹');
+      }
+      return;
+    }
     handleDrop(items);
   });
 }

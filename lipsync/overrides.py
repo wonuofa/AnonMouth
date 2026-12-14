@@ -26,11 +26,14 @@ class FrameOverride:
         t: 生效起点（秒，对齐到帧）
         shape: 强制使用的口型名
         hold: True=保持到下一个自动口型变化；False=仅此一帧
+        end: 可选精确终点（秒）。钢琴卷帘里「只改这一个音符」用它，
+             比 hold 更准（hold 会被音符内部的元音变化提前截断）。
     """
 
     t: float
     shape: str
     hold: bool = False
+    end: float | None = None
 
 
 class OverrideTable:
@@ -55,14 +58,15 @@ class OverrideTable:
                 return i
         return None
 
-    def set(self, t: float, shape: str, hold: bool) -> FrameOverride | None:
+    def set(self, t: float, shape: str, hold: bool,
+            end: float | None = None) -> FrameOverride | None:
         """在 t 设置覆盖；返回被替换掉的旧项（用于撤销），无则 None。"""
         i = self._index_at(t)
         if i is not None:
             old = self._items[i]
-            self._items[i] = FrameOverride(t, shape, hold)
+            self._items[i] = FrameOverride(t, shape, hold, end)
             return old
-        ov = FrameOverride(t, shape, hold)
+        ov = FrameOverride(t, shape, hold, end)
         pos = bisect_right([o.t for o in self._items], t)
         self._items.insert(pos, ov)
         return None
@@ -94,6 +98,8 @@ class OverrideTable:
 
     def range_end(self, ov: FrameOverride, timeline: Timeline, fps: float) -> float:
         """该覆盖项的失效时间。"""
+        if ov.end is not None:
+            return max(ov.t, float(ov.end))     # 精确区间（按音符改口型）
         if not ov.hold:
             return ov.t + 1.0 / fps
         # 保持到下一次自动口型变化：timeline 已合并相邻同口型，
@@ -133,17 +139,24 @@ class OverrideTable:
     # ---------------- JSON ----------------
 
     def to_json(self) -> list[dict]:
-        return [{"t": round(o.t, 4), "shape": o.shape, "hold": o.hold}
-                for o in self._items]
+        out = []
+        for o in self._items:
+            d = {"t": round(o.t, 4), "shape": o.shape, "hold": o.hold}
+            if o.end is not None:
+                d["end"] = round(float(o.end), 4)
+            out.append(d)
+        return out
 
     @classmethod
     def from_json(cls, data: list[dict]) -> "OverrideTable":
         items = []
         for d in data or []:
             try:
+                end = d.get("end")
                 items.append(FrameOverride(
                     t=float(d["t"]), shape=str(d["shape"]),
-                    hold=bool(d.get("hold", False))))
+                    hold=bool(d.get("hold", False)),
+                    end=float(end) if end is not None else None))
             except (KeyError, TypeError, ValueError):
                 continue  # 坏数据跳过，不让整个工程打不开
         return cls(items)

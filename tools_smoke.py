@@ -1,0 +1,226 @@
+"""素材链路冒烟测试：立绘导入 / 切换 / 口型 / 构建 / 取帧。
+
+用法（项目根目录）：
+    .venv\\Scripts\\python.exe tools_smoke.py
+    .venv\\Scripts\\python.exe tools_smoke.py "C:\\Users\\wonuofa\\Desktop\\测试"
+
+会在临时目录里跑一份副本（不改你的 .lipsync_gui.json、不动 .uploads），
+全部通过退出码 0，任何一项不过退出码 1 并指出是哪一项。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+DEFAULT_FOLDER = Path.home() / "Desktop" / "测试"
+
+ok_count = 0
+fail: list[str] = []
+
+
+def check(name: str, cond: bool, detail: str = "") -> None:
+    global ok_count
+    if cond:
+        ok_count += 1
+        print(f"  [OK]   {name}" + (f" — {detail}" if detail else ""))
+    else:
+        fail.append(name)
+        print(f"  [FAIL] {name}" + (f" — {detail}" if detail else ""))
+
+
+def find_char(folder: Path, prefer: str = "睁眼") -> Path | None:
+    imgs = [p for p in folder.glob("*.png") if p.is_file()]
+    for p in imgs:
+        if "无嘴" in p.stem and prefer in p.stem:
+            return p
+    for p in imgs:
+        if "无嘴" in p.stem:
+            return p
+    return imgs[0] if imgs else None
+
+
+def main() -> int:
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_FOLDER
+    if not folder.is_dir():
+        print(f"素材文件夹不存在：{folder}")
+        return 2
+
+    tmp = Path(tempfile.mkdtemp(prefix="lipsync_smoke_"))
+    try:
+        for name in ("desktop", "lipsync"):
+            shutil.copytree(ROOT / name, tmp / name,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        for name in ("gui.py", ".lipsync_gui.json"):
+            if (ROOT / name).is_file():
+                shutil.copy2(ROOT / name, tmp / name)
+        if (ROOT / ".uploads").is_dir():
+            shutil.copytree(ROOT / ".uploads", tmp / ".uploads")
+
+        cfg = tmp / ".lipsync_gui.json"
+        if cfg.is_file():
+            txt = cfg.read_text(encoding="utf-8").replace(str(ROOT), str(tmp))
+            cfg.write_text(txt, encoding="utf-8")
+
+        os.chdir(tmp)
+        sys.path.insert(0, str(tmp))
+        from desktop import api
+
+        api.load_settings()
+
+        a = find_char(folder, "睁眼")
+        b = find_char(folder, "闭眼")
+        print(f"用素材：{folder}")
+        print(f"  A={a.name if a else None}  B={b.name if b else None}")
+        if not a:
+            print("文件夹里没有可用立绘")
+            return 2
+
+        # ① 导入立绘（等同拖入）：必须返回结构，且真的换了 character
+        r1 = api.apply_group(str(a))
+        check("apply_group 返回结果", isinstance(r1, dict) and r1.get("ok") is True,
+              repr(r1)[:80])
+        check("导入后 character 指向 A",
+              isinstance(r1, dict) and Path(r1["spec"]["character"]).name == a.name)
+
+        bld = api.build(force=True)
+        check("导入后可构建", "error" not in bld, bld.get("error", ""))
+        f1 = api.frame(5.0, 240, 80) if "error" not in bld else b""
+        check("导入后可取帧", bool(f1) and len(f1) > 1000, f"{len(f1)} 字节")
+
+        # ② 切换到另一个立绘：必须真的换过去（画面也要变）
+        if b and b != a:
+            r2 = api.apply_group(str(b))
+            check("切换后 character 指向 B",
+                  isinstance(r2, dict) and Path(r2["spec"]["character"]).name == b.name,
+                  repr(r2)[:80] if isinstance(r2, dict) else repr(r2))
+            bld = api.build(force=True)
+            f2 = api.frame(5.0, 240, 80) if "error" not in bld else b""
+            check("切换后画面变化", bool(f2) and f1 != f2)
+
+            # ③ 再切回来（反复切换）
+            r3 = api.apply_group(str(a))
+            check("再切回 A 生效",
+                  isinstance(r3, dict) and Path(r3["spec"]["character"]).name == a.name)
+            api.build(force=True)
+            f3 = api.frame(5.0, 240, 80)
+            check("切回 A 画面可复现", f3 == f1)
+
+        # ④ 「选择…」走 set_spec（另一条入口）
+        rs = api.set_spec({"character": str(a)})
+        check("set_spec 换立绘返回 spec",
+              isinstance(rs, dict) and Path(rs["spec"]["character"]).name == a.name)
+        check("set_spec 会把模式切回贴嘴",
+              rs["spec"].get("mode") == "overlay" and not rs["spec"].get("full_shapes"))
+
+        # ⑤ 拖一张嘴：收进口型目录
+        mouths = [p for p in folder.glob("*.png")
+                  if p.stem.lower() in ("a1", "a", "e1", "i1", "o1", "u1")]
+        if mouths:
+            rm = api.apply_group(str(mouths[0]))
+            check("拖嘴零件：返回口型数量",
+                  isinstance(rm, dict) and rm.get("mouth_only") is True
+                  and isinstance(rm.get("mouth_count"), int),
+                  repr(rm)[:80])
+            check("口型目录被指向统一文件夹",
+                  isinstance(rm, dict) and Path(rm["spec"]["mouth"]).name == "口型",
+                  str(rm.get("spec", {}).get("mouth")) if isinstance(rm, dict) else "")
+
+
+        # ⑦ 导出 SRT（歌词原样）
+        import tempfile as _tf
+        out_srt = Path(_tf.gettempdir()) / "lipsync_smoke.srt"
+        rs = api.export_srt(path=str(out_srt), mode="line", gap=0.3)
+        check("导出 SRT 成功", bool(rs.get("ok")), str(rs.get("error", ""))[:60])
+        if rs.get("ok"):
+            raw = Path(out_srt).read_bytes()
+            check("SRT 是 CRLF 且无多余 \\r", b"\r\r\n" not in raw and b"\r\n" in raw)
+            txt = raw.decode("utf-8")
+            blocks = [b for b in txt.split("\r\n\r\n") if b.strip()]
+            check("SRT 条数与返回一致", len(blocks) == rs["count"],
+                  f"{len(blocks)} vs {rs['count']}")
+            check("SRT 时间戳格式正确",
+                  len(blocks) > 0 and "-->" in blocks[0] and "," in blocks[0].split("\n")[1])
+            from lipsync.srt_parser import parse_subtitles
+            back = parse_subtitles(str(out_srt))
+            check("导出的 SRT 能回读", len(back) == len(blocks), f"{len(back)} 条")
+            # 文字必须是工程里的原文（不翻译、不加空格）
+            first_text = blocks[0].split("\r\n")[2] if blocks else ""
+            check("第一条文字非空且无空格", bool(first_text) and " " not in first_text,
+                  first_text[:30])
+            # 预览接口（导出弹窗里显示的那行）必须和实际导出条数一致
+            pv = api.srt_preview(mode="line", gap=0.3)
+            check("srt_preview 与导出条数一致",
+                  bool(pv.get("ok")) and pv.get("count") == rs.get("count"),
+                  f"{pv.get('count')} vs {rs.get('count')}")
+            try:
+                out_srt.unlink()
+            except OSError:
+                pass
+
+        # ⑧ 只导出嘴（给 AE/剪映合成）：效果清单、逐项关闭、纯嘴透明
+        from lipsync import renderer as _rd
+        mi = api.mouth_export_info()
+        check("只导出嘴可用", mi.get("available") is True, str(mi.get("reason") or "")[:60])
+        check("效果清单 9 项", len(mi.get("effects") or []) == 9,
+              str(len(mi.get("effects") or [])))
+        crop = mi.get("crop")
+        check("裁切窗口在画布内",
+              bool(crop) and crop[0] >= 0 and crop[1] >= 0
+              and crop[2] <= mi["canvas"][0] and crop[3] <= mi["canvas"][1],
+              str(crop))
+        cfg0 = api.BASE["cfg"]
+        cfg1 = _rd.apply_export_effects(cfg0, ["bounce", "breath", "mouth_base"])
+        check("逐项关闭生效",
+              cfg1["character"]["speech_bounce"]["enabled"] is False
+              and cfg1["character"]["breath"]["enabled"] is False
+              and abs(cfg1["mouth"]["scale"] - 1.0) < 1e-9)
+        fr = _rd.compose_frame(_rd.Assets(cfg1), cfg1, api.BASE["base"],
+                               1.0, [], only_mouth=True)
+        corners = [fr.getpixel(xy)[3] for xy in
+                   [(0, 0), (fr.width - 1, 0), (0, fr.height - 1),
+                    (fr.width - 1, fr.height - 1)]]
+        check("纯嘴帧四角透明", corners == [0, 0, 0, 0], str(corners))
+        nz = sum(1 for v in fr.getchannel("A").getdata() if v > 8)
+        check("纯嘴帧里有嘴像素", nz > 0, f"{nz} px")
+
+        # ⑥ 整图切换（如果有完整一组）
+        from gui import detect_flex_groups
+        groups = {}
+        try:
+            groups = detect_flex_groups(folder)
+            groups = {k: g for k, g in groups.items()
+                      if len(g.get("full_shapes") or {}) >= 4}
+        except Exception:
+            groups = {}
+        if groups:
+            key, g = next(iter(groups.items()))
+            rg = api.apply_group(str(g["character"]))
+            check("整图切换：识别成一组",
+                  isinstance(rg, dict) and rg.get("grouped") is True, key)
+            check("整图切换：模式变成 swap",
+                  isinstance(rg, dict) and rg["spec"].get("mode") == "swap")
+            bld = api.build(force=True)
+            check("整图切换可构建", "error" not in bld, bld.get("error", ""))
+    finally:
+        try:
+            os.chdir(str(ROOT))
+        except Exception:
+            pass
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    print()
+    if fail:
+        print(f"失败 {len(fail)} 项：" + "、".join(fail))
+        return 1
+    print(f"全部通过（{ok_count} 项）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
