@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent   # 代码根（含 lipsync/），冻结时是 _MEIPASS
 WEB = Path(__file__).resolve().parent / "web"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))

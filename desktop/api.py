@@ -15,7 +15,23 @@ from pathlib import Path
 
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parent.parent
+def _app_dir() -> Path:
+    """应用目录（设置/上传/日志放这里）。
+
+    源码运行 = 项目根目录；PyInstaller 单文件 exe = **exe 所在目录**。
+    否则冻结后 `__file__` 指向 _MEIPASS 临时目录，退出即删：设置、拖进来的素材、
+    日志全都会丢。
+    """
+    import sys as _sys
+    if getattr(_sys, "frozen", False):
+        try:
+            return Path(_sys.executable).resolve().parent
+        except Exception:
+            pass
+    return Path(__file__).resolve().parent.parent
+
+
+ROOT = _app_dir()
 SETTINGS = ROOT / ".lipsync_gui.json"
 UPLOADS = ROOT / ".uploads"
 

@@ -1,0 +1,60 @@
+"""打包「粘土版」为单文件 exe（桌面端当前形态：Python 引擎 + Edge 应用窗口）。
+
+用法：
+    .venv\\Scripts\\python.exe build_clay_exe.py            # 无控制台（给用户）
+    .venv\\Scripts\\python.exe build_clay_exe.py --console  # 带控制台（自测用，能看到报错）
+
+产物：dist/自动配口型_粘土版.exe
+注意：设置/上传素材/日志都落在 **exe 所在目录**（desktop/api.py 的 _app_dir），
+      所以 exe 要放在一个可写的文件夹里（别放 Program Files）。
+"""
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).parent
+VENV_PY = ROOT / ".venv" / "Scripts" / "python.exe"
+
+
+def main() -> int:
+    console = "--console" in sys.argv
+
+    import imageio_ffmpeg
+    ff = Path(imageio_ffmpeg.get_ffmpeg_exe())
+
+    args = [
+        str(VENV_PY), "-m", "PyInstaller",
+        "--noconfirm", "--clean",
+        "--onefile",
+        "--console" if console else "--windowed",
+        "--name", "自动配口型_粘土版",
+        # 前端静态文件：server.py 用 Path(__file__).parent/"web" 找它们
+        "--add-data", f"{ROOT / 'desktop' / 'web'};desktop/web",
+        "--add-data", f"{ROOT / 'README.md'};.",
+        # ffmpeg（透明 MOV / 合成音频都靠它）
+        "--add-binary", f"{ff};imageio_ffmpeg/binaries",
+        # 中文/日文读音数据
+        "--collect-data", "pypinyin",
+        "--collect-data", "pykakasi",
+        "--collect-submodules", "lipsync",
+        "--hidden-import", "desktop.api",
+        "--hidden-import", "desktop.schema",
+        # 这些在 exe 里一律不用（GPU 渲染会回退 CPU）
+        "--exclude-module", "torch",
+        "--exclude-module", "whisperx",
+        "--exclude-module", "moderngl",
+        "--exclude-module", "pywebview",
+        str(ROOT / "clay_main.py"),
+    ]
+    print(" ".join(args), flush=True)
+    r = subprocess.run(args, cwd=str(ROOT))
+    if r.returncode:
+        print("打包失败", r.returncode)
+        return r.returncode
+    out = ROOT / "dist" / "自动配口型_粘土版.exe"
+    print("产物:", out, f"{out.stat().st_size / 1048576:.1f} MB" if out.exists() else "（没找到）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
