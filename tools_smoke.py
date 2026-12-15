@@ -207,6 +207,77 @@ def main() -> int:
                   isinstance(rg, dict) and rg["spec"].get("mode") == "swap")
             bld = api.build(force=True)
             check("整图切换可构建", "error" not in bld, bld.get("error", ""))
+
+        # ⑨ 文本歌词模式：无音频按节奏估算；有音频按包络对齐
+        api.set_spec({"character": str(a), "mode": "overlay",
+                      "full_shapes": None, "closed_eye_shapes": None})
+        rt = api.set_text("a me no ni o i\n看过很多次的天空", True)
+        check("文本模式启用", rt.get("active") is True
+              and rt["spec"].get("text_mode") is True)
+        bld = api.build(force=True)
+        mt = api.meta()
+        check("文本模式成为时间轴来源", mt.get("source") == "text",
+              str(mt.get("source")))
+        check("文本分句 / 音节数正确",
+              len(mt.get("text_phrases") or []) == 2
+              and len(mt.get("notes") or []) == 14,
+              f"{len(mt.get('text_phrases') or [])} 句 / {len(mt.get('notes') or [])} 音节")
+        check("文本模式不依赖音高（音符 pitch=0）",
+              all(n[2] == 0 for n in (mt.get("notes") or [])))
+        frm = api.frame(0.5, 220, 80)
+        check("文本模式可生成预览帧", len(frm) > 1000, f"{len(frm)} 字节")
+
+        import math as _math
+        import wave as _wave
+        wav = tmp / "tone_gap.wav"
+        sr = 16000
+
+        def _tone(sec, f=440.0):
+            return [int(12000 * _math.sin(2 * _math.pi * f * i / sr))
+                    for i in range(int(sec * sr))]
+
+        def _sil(sec):
+            return [0] * int(sec * sr)
+
+        data = _sil(0.5) + _tone(2.0) + _sil(1.5) + _tone(2.5) + _sil(1.0)
+        with _wave.open(str(wav), "w") as wf:
+            wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr)
+            wf.writeframes(b"".join(int(x).to_bytes(2, "little", signed=True)
+                                    for x in data))
+        api.STATE["spec"]["audio"] = str(wav)
+        api._invalidate()
+        bld = api.build(force=True)
+        check("文本 + 音频可构建", "error" not in bld, bld.get("error", ""))
+        ma = api.meta()
+        check("文本模式按音频包络对齐",
+              bool((ma.get("text_info") or {}).get("aligned"))
+              and ma.get("source") == "text",
+              str((ma.get("text_info") or {}).get("aligned")))
+        ph = ma.get("text_phrases") or []
+        check("句时间落在音频有效区间内",
+              bool(ph) and ph[0]["start"] >= 0.2 and ph[-1]["end"] <= 7.0,
+              f"{ph[0]['start'] if ph else '-'} ~ {ph[-1]['end'] if ph else '-'}")
+        check("句时间递增且不重叠",
+              len(ph) == 2 and ph[1]["start"] >= ph[0]["end"] - 0.01
+              and ph[0]["end"] > ph[0]["start"] and ph[1]["end"] > ph[1]["start"],
+              f"{ph[1]['start']:.2f} vs {ph[0]['end']:.2f}" if len(ph) == 2 else "?")
+        srt_txt = tmp / "text_out.srt"
+        rs = api.export_srt(path=str(srt_txt), mode="line")
+        check("文本模式 SRT 按行导出原文",
+              bool(rs.get("ok")) and rs.get("count") == 2,
+              f"{rs.get('count')} 条")
+        if rs.get("ok"):
+            body = srt_txt.read_text(encoding="utf-8")
+            check("SRT 行文本是原文",
+                  "a me no ni o i" in body and "看过很多次的天空" in body)
+
+        # 选乐谱/字幕 → 自动退出文本模式（免得拖进去没反应）
+        sub = tmp / "cue.srt"
+        sub.write_text("1\n00:00:00,000 --> 00:00:01,000\nka\n", encoding="utf-8")
+        api.set_spec({"subtitle": str(sub)})
+        check("选字幕后自动退出文本模式",
+              not api.STATE["spec"].get("text_mode"))
+        api.set_text("", False)
     finally:
         try:
             os.chdir(str(ROOT))

@@ -41,9 +41,21 @@
           也支持「miku睁眼张嘴a.png」式中文命名
         </div>
 
+        <div class="asset-row custom-row text-row" id="text-row">
+          <div class="k">文本歌词（不靠乐谱，直接输入文字）</div>
+          <div class="v empty" id="text-sum">未输入</div>
+          <div class="ops">
+            <button class="clay-switch tiny" id="text-mode-sw" aria-checked="false"
+                    title="开启：用文本歌词驱动口型（不再用乐谱/字幕）"></button>
+            <button class="clay-btn ghost small" id="text-edit" title="输入或修改歌词文本">编辑文本…</button>
+          </div>
+        </div>
+
         <div id="asset-rows"></div>
+
         <div class="hint" style="margin-top:6px">
-          纯音频识别（无乐谱/字幕）需要 WhisperX 环境，图形界面不提供；请提供乐谱或字幕文件。
+          没有乐谱/字幕？点上面的「编辑文本…」直接输入歌词：一行一句，有音频时按声音包络（换气/静音）对齐。
+          纯音频自动识别仍需 WhisperX，图形界面不提供。
         </div>
 
         <div class="mode-box">
@@ -173,7 +185,7 @@
   <section class="card timeline-card" id="timeline-bar">
     <div class="roll-grip" id="roll-grip" title="上下拖动调整卷帘高度"></div>
     <div class="roll-head">
-      <span class="roll-title">钢琴卷帘</span>
+      <span class="roll-title" id="roll-title">钢琴卷帘</span>
       <span class="roll-hint" id="roll-hint">滚轮平移 · Ctrl+滚轮 横向缩放 · Alt+滚轮 纵向缩放 · 双击音符编辑</span>
       <div class="roll-tools">
         <button class="clay-btn ghost small" id="roll-fit" title="回到全曲：横向和纵向一起复位">全曲</button>

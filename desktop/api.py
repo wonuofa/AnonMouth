@@ -122,6 +122,9 @@ def load_settings():
         spec["mouth"] = str(Path(spec["mouth"]).parent)
     STATE["spec"] = spec
     STATE["language"] = data.get("language") or "auto"
+    raw_adv = data.get("advanced") or {}
+    if str(raw_adv.get("language") or "") in ("auto", "zh", "ja", "en"):
+        STATE["language"] = str(raw_adv["language"])
     STATE["format"] = data.get("format") or "MP4 视频 (.mp4)"
     STATE["keyframe"] = data.get("keyframe") or {"a": None, "b": None}
     STATE["overrides"] = data.get("overrides") or []
@@ -154,6 +157,57 @@ def save_settings():
 
 def _spec():
     return STATE["spec"]
+
+
+def _text_active() -> bool:
+    """文本模式是否正在驱动时间轴（开关打开 + 有文字）。"""
+    spec = STATE["spec"]
+    return bool(spec.get("text_mode") and str(spec.get("lyrics_text") or "").strip())
+
+
+def _source_kind() -> str:
+    spec = STATE["spec"]
+    if _text_active():
+        return "text"
+    if spec.get("midi"):
+        return "midi"
+    if spec.get("subtitle"):
+        return "subtitle"
+    if spec.get("audio"):
+        return "audio"
+    return "demo"
+
+
+def _sync_language() -> None:
+    """歌词语言选择在渲染高级区里（advanced.language），STATE.language 才是真正用的那个。"""
+    lang = str((STATE.get("advanced") or {}).get("language") or "").strip()
+    if lang in ("auto", "zh", "ja", "en"):
+        STATE["language"] = lang
+
+
+def set_text(text: str = "", enabled=None):
+    """保存文本歌词；enabled=True 启用文本模式（清空文字时自动关闭）。"""
+    STATE["spec"]["lyrics_text"] = str(text or "")
+    if enabled is not None:
+        STATE["spec"]["text_mode"] = bool(enabled)
+    if not str(text or "").strip():
+        STATE["spec"]["text_mode"] = False
+    _invalidate()
+    return {"ok": True, "spec": STATE["spec"], "active": _text_active()}
+
+
+def text_preview(text: str = "", language: str | None = None):
+    """文本编辑弹窗里的实时预览：几句、几个音节、大约多长。"""
+    try:
+        from lipsync.text_lyrics import build_text_syllables
+        syl, phrases, info = build_text_syllables(
+            str(text or ""), language or STATE["language"], audio_path=None)
+        return {"ok": True, "phrases": info["phrases"],
+                "syllables": info["syllables"],
+                "seconds": round(info["duration"], 1),
+                "sample": [s.text for s in syl[:12]]}
+    except Exception as exc:
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
 def pick(kind: str):
@@ -427,6 +481,9 @@ def autopair(kind: str, path: str):
         if not spec.get(key) and found.get(key):
             spec[key] = found[key]
             filled.append(key)
+    if spec.get("text_mode") and any(k in filled for k in ("midi", "subtitle")):
+        spec["text_mode"] = False       # 扫到了乐谱/字幕：按它们走
+        filled.append("切回乐谱/字幕")
     # 整个工程是「整图切换」命名（character_a.png 那套），而当前口型认不出元音 → 跟着切模式
     if found.get("mode") == "swap" and found.get("full_shapes") \
             and not _folder_has_vowels(spec.get("mouth")):
@@ -440,6 +497,9 @@ def autopair(kind: str, path: str):
 
 def set_spec(patch: dict):
     patch = dict(patch or {})
+    if "text_mode" not in patch and (patch.get("midi") or patch.get("subtitle")):
+        # 明确选了乐谱/字幕：自动退出文本模式，免得"选完没反应"
+        patch["text_mode"] = False
     if "character" in patch and "mode" not in patch:
         new, old = patch.get("character"), STATE["spec"].get("character")
         if new and str(new) != str(old):
@@ -475,6 +535,7 @@ def _check_files(spec: dict) -> tuple[list[str], list[str]]:
 
 def set_adv(patch: dict):
     STATE["advanced"].update({k: v for k, v in (patch or {}).items()})
+    _sync_language()
     # 回传合并后的完整参数：前端拿它刷新自己的副本，避免一直用旧快照覆盖后端
     return {"ok": True, "advanced": STATE["advanced"]}
 
@@ -561,7 +622,9 @@ def build(force: bool = False):
             return {"error": "还没有选立绘"}
         if not spec.get("mouth"):
             return {"error": "还没有口型素材"}
-        if not spec.get("midi") and not spec.get("subtitle") and not spec.get("audio"):
+        text_on = bool(spec.get("text_mode") and str(spec.get("lyrics_text") or "").strip())
+        if (not spec.get("midi") and not spec.get("subtitle")
+                and not spec.get("audio") and not text_on):
             _build_demo()
             BUILT.update(cfg=BASE["cfg"], timeline=BASE["base"], syllables=[],
                          duration=BASE["duration"], signature=_signature())
@@ -736,9 +799,14 @@ def meta():
     lyrics = [[round(s.start, 3), round(s.end, 3), s.text or ""]
               for s in syl if getattr(s, "kind", "") != "breath"]
     mod = _mod_series(cfg, timeline, duration)
+    src = _source_kind()
+    text_on = src == "text"
     return {
         "ok": True,
         "duration": duration,
+        "source": src,
+        "text_phrases": list(cfg.get("text_phrases") or []) if text_on else [],
+        "text_info": dict(cfg.get("text_info") or {}) if text_on else None,
         "fps": cfg["fps"],
         "canvas": [cfg["canvas"]["width"], cfg["canvas"]["height"]],
         "segments": segments,
@@ -763,8 +831,8 @@ def meta():
         "notes": _note_list(b.get("syllables")),
         "eye_overrides": _norm_eye_overrides(),
         "demo": BASE["sig"] == "__demo__",
-        "tracks": _track_list(),
-        "track_index": int(STATE["spec"].get("midi_track") or 0),
+        "tracks": [] if text_on else _track_list(),
+        "track_index": 0 if text_on else int(STATE["spec"].get("midi_track") or 0),
     }
 
 
@@ -1028,6 +1096,11 @@ def set_track(index: int):
 
 def _track_line(cfg):
     spec = STATE["spec"]
+    if _text_active():
+        info = cfg.get("text_info") or {}
+        ph = cfg.get("text_phrases") or []
+        how = "音频包络对齐" if info.get("aligned") else "节奏估算"
+        return f"文本歌词 · {len(ph)} 句 · {info.get('syllables', 0)} 音节 · {how}"
     if not spec.get("midi"):
         return ""
     name = Path(spec["midi"]).name
@@ -1179,7 +1252,7 @@ def _clean_stem(base) -> str:
 def _track_name() -> str:
     """当前选用轨道的名字（SVP/VPR/MIDI 里的轨道名，如「主唱」）。"""
     spec = STATE["spec"]
-    if not spec.get("midi"):
+    if _text_active() or not spec.get("midi"):
         return ""
     idx = int(spec.get("midi_track") or 0)
     try:
@@ -1194,6 +1267,9 @@ def _track_name() -> str:
 def _output_stem() -> str:
     """成片主名：优先「工程名 + 轨道名」，没有轨道信息时退回音频名。"""
     spec = STATE["spec"]
+    if _text_active():
+        a = _clean_stem(spec.get("audio")) if spec.get("audio") else ""
+        return (a + "_文本") if a else "文本歌词"
     midi_stem = _clean_stem(spec.get("midi")) if spec.get("midi") else ""
     name = _track_name()
     track = _clean_stem(name) if name else ""
@@ -1276,6 +1352,11 @@ def _srt_rows():
 
 def _srt_items(mode: str = "line", gap: float = 0.3, space: bool = False):
     """把当前 BASE 的音节合并成字幕条目 [[start, end, 文本], ...]。"""
+    if _text_active() and str(mode) != "syllable":
+        ph = (BASE.get("cfg") or {}).get("text_phrases") or []
+        if ph:
+            # 文本模式按句导出：原文整行，不是拼起来的音节
+            return [[float(p["start"]), float(p["end"]), str(p["text"])] for p in ph]
     rows = _srt_rows()
     if not rows:
         return []
@@ -2196,6 +2277,7 @@ def call(fn: str, args: dict | None = None):
     args = args or {}
     table = {"boot": boot, "pick": pick, "scan": scan, "apply_group": apply_group,
              "set_spec": set_spec, "set_adv": set_adv, "meta": meta,
+             "set_text": set_text, "text_preview": text_preview,
              "start": start, "cancel": cancel, "poll": poll,
              "open_output": open_output, "play_output": play_output, "set_output": set_output,
              "set_format": set_format, "export_srt": export_srt,

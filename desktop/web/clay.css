@@ -803,3 +803,17 @@ body.dragging .card { box-shadow: 0 0 0 3px rgba(248,180,217,.5), var(--shadow-c
 .mouth-fx-k .t { font-size: 12px; font-weight: 800; color: var(--text); }
 .mouth-fx-k .d { font-size: 10.5px; color: var(--text-soft); margin-top: 1px; }
 .mouth-out { color: #5d8fa7; font-weight: 700; }
+
+/* 文本歌词模式 */
+.text-row { margin-top: 4px; }
+.text-row.on {
+  box-shadow: inset 2px 2px 6px rgba(255,255,255,.9),
+              inset -2px -2px 6px rgba(124,63,88,.05),
+              0 0 0 2px rgba(248,180,217,.50);
+}
+.text-lyrics {
+  width: 100%; min-height: 230px; resize: vertical;
+  font-size: 14px; line-height: 1.75; padding: 12px 14px;
+  white-space: pre-wrap; background: #fffafd;
+}
+.text-stat { color: #5d8fa7; font-weight: 700; }

@@ -1253,7 +1253,21 @@ def prepare_timeline(spec, anchor, language, log=lambda s: None):
 
     proj_curves: dict = {}
     proj_channels: dict = {}
-    if spec.get("midi"):
+    text_on = bool(spec.get("text_mode") and str(spec.get("lyrics_text") or "").strip())
+    if text_on:
+        # 文本模式：直接输入歌词，不依赖乐谱；有音频时按包络对齐句间停顿
+        from lipsync.text_lyrics import build_text_syllables
+        syllables, text_phrases, info = build_text_syllables(
+            str(spec.get("lyrics_text") or ""), language,
+            audio_path=spec.get("audio"))
+        if not syllables:
+            raise ValueError("文本歌词里没有可识别的内容（检查是否输入了文字）")
+        cfg["text_phrases"] = text_phrases
+        cfg["text_info"] = info
+        how = ("按音频包络对齐" if info.get("aligned")
+               else f"没有音频，按每音节约 {info.get('unit', 0.28)} 秒估算")
+        log(f"文本歌词：{info.get('phrases', 0)} 句 / {info.get('syllables', 0)} 个音节（{how}）")
+    elif spec.get("midi"):
         # 统一走工程解析：MIDI / UST / SVP / VPR / VSQX 都返回「多轨道 + 参数曲线」
         track_index = int(spec.get("midi_track") or 0)
         track = load_track(spec["midi"], track_index)
@@ -1315,6 +1329,9 @@ def prepare_timeline(spec, anchor, language, log=lambda s: None):
                 sy.start = max(0.0, sy.start)
                 kept.append(sy)
         syllables = kept
+        for _p in (cfg.get("text_phrases") or []):
+            _p["start"] = round(max(0.0, _p["start"] * scale + offset), 3)
+            _p["end"] = round(max(0.0, _p["end"] * scale + offset), 3)
 
         def _shift(t: float) -> float:
             return t * scale + offset
@@ -1330,7 +1347,9 @@ def prepare_timeline(spec, anchor, language, log=lambda s: None):
         if sy.kind == "breath":
             phrased.append(PhrasedSyllable(sy, []))
         else:
-            phrased.append(PhrasedSyllable(sy, text_to_morae(sy.text, language)))
+            # 文本模式给每个音节标了读法语言（日文行里的汉字要按日文读，不能当中文）
+            phrased.append(PhrasedSyllable(
+                sy, text_to_morae(sy.text, getattr(sy, "lang", None) or language)))
 
     # ---- 发力闭眼：按（校准后的）音高序列算闭眼区间 ----
     fb = cfg["character"].setdefault("force_blink", {})

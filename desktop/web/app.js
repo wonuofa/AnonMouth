@@ -19,7 +19,7 @@ const S = {
   t: 0, duration: 0, fps: 30, playing: false, loop: false,
   frameBusy: false, frameW: 900, lastFrameT: -1,
   dirtyTimer: null, overrides: [],
-  notes: [], eyeOverrides: [], noteSel: null,
+  notes: [], eyeOverrides: [], noteSel: null, textPhrase: 0,
   view: { t0: 0, t1: 0, vzoom: 1, vcenter: null },    // 卷帘视窗；t1<=t0 表示全曲
 };
 
@@ -100,7 +100,8 @@ function updateAssetSummary() {
   const n = (S.meta && (S.meta.shapes || []).length) || 0;
   bits.push(n ? `✓口型${n}` : '✗口型');
   const nt = (S.tracks || []).length;
-  bits.push(nt ? `✓乐谱${nt}轨` : (S.spec.midi ? '✓乐谱' : '✗乐谱'));
+  if (S.meta && S.meta.source === 'text') bits.push('✓文本');
+  else bits.push(nt ? `✓乐谱${nt}轨` : (S.spec.midi ? '✓乐谱' : '✗乐谱'));
   if (S.spec.audio) bits.push('✓音频');
   sum.textContent = bits.join(' ');
 }
@@ -192,6 +193,88 @@ function renderAssets() {
   });
   const mir = $('#mouth_mirror');
   if (mir) mir.setAttribute('aria-checked', String(!!S.adv.mouth_mirror));
+  renderTextRow();
+}
+
+function renderTextRow() {
+  const sum = $('#text-sum');
+  const sw = $('#text-mode-sw');
+  if (!sum) return;
+  const txt = (S.spec.lyrics_text || '').trim();
+  const on = !!S.spec.text_mode && !!txt;
+  if (!txt) {
+    sum.textContent = '未输入';
+    sum.classList.add('empty');
+    sum.title = '';
+  } else {
+    const lines = txt.split(/\r?\n/).filter((x) => x.trim()).length;
+    const ti = (S.meta && S.meta.source === 'text' && S.meta.text_info) || null;
+    sum.textContent = `${lines}句` + (ti ? `·${ti.syllables}音` : '') + (on ? '' : '（关）');
+    sum.classList.remove('empty');
+    sum.title = txt.slice(0, 300);
+  }
+  if (sw) sw.setAttribute('aria-checked', String(on));
+  const row = $('#text-row');
+  if (row) row.classList.toggle('on', on);
+}
+
+function openTextEdit() {
+  let text = S.spec.lyrics_text || '';
+  let ta = null, stat = null, timer = null;
+  const refresh = async () => {
+    if (!stat) return;
+    if (!text.trim()) { stat.textContent = '还没有内容'; return; }
+    const r = await api('text_preview', { text });
+    if (!stat) return;
+    if (!r || r.ok === false) {
+      stat.style.color = '#c0392b';
+      stat.textContent = '解析失败：' + ((r && r.error) || '');
+      return;
+    }
+    stat.style.color = '';
+    stat.textContent = `预览：${r.phrases} 句 · ${r.syllables} 个音节`
+      + (S.spec.audio ? '（导出时按音频包络对齐）'
+                      : `（没有音频，按节奏估算约 ${r.seconds} 秒）`);
+  };
+  modal('文本歌词（直接输入文字对口型）',
+    '一行一句；标点、空行都会留停顿。有音频时按音频总长和声音包络（换气/静音）分配时间；'
+    + '没有音频按每音节约 0.28 秒估算。中文每字、日文每假名、罗马音/英文按音节切。',
+    (body) => {
+      ta = el('textarea', 'clay-input text-lyrics');
+      ta.placeholder = '一行一句，例如：\na me no ni o i ni na tsu ka shi ku na ru no wa\n为什么闻起来有雨的味道呢';
+      ta.value = text;
+      ta.oninput = () => {
+        text = ta.value;
+        clearTimeout(timer);
+        timer = setTimeout(refresh, 260);
+      };
+      body.appendChild(ta);
+      stat = el('div', 'hint text-stat', '');
+      body.appendChild(stat);
+      refresh();
+    },
+    async () => {
+      const val = text || '';
+      const r = await api('set_text', { text: val, enabled: !!val.trim() });
+      if (!r || r.ok === false) { log('保存文本失败：' + ((r && r.error) || '')); return; }
+      S.spec = r.spec;
+      renderAssets();
+      scheduleApply(true);
+      log(val.trim() ? '文本歌词已保存，文本模式已开启' : '文本歌词已清空，文本模式已关闭');
+    }, '保存并启用');
+}
+
+async function toggleTextMode() {
+  const txt = (S.spec.lyrics_text || '').trim();
+  if (!txt) { openTextEdit(); return; }
+  const on = !!S.spec.text_mode;
+  const r = await api('set_text', { text: S.spec.lyrics_text, enabled: !on });
+  if (!r || r.ok === false) { log('切换文本模式失败：' + ((r && r.error) || '')); return; }
+  S.spec = r.spec;
+  renderAssets();
+  scheduleApply(true);
+  log(!on ? '文本模式：已开启（用文本歌词驱动口型）'
+          : '文本模式：已关闭（改用乐谱/字幕）');
 }
 
 async function setAsset(key, path) {
@@ -569,6 +652,22 @@ async function prepare() {
   S.notes = m.notes || [];
   S.eyeOverrides = m.eye_overrides || [];
   S.mode = m.mode || 'overlay';
+  S.textPhrases = m.text_phrases || [];
+  S.textInfo = m.text_info || null;
+  if (m.source === 'text') {
+    const n = S.textPhrases.length;
+    if (!Number.isInteger(S.textPhrase) || S.textPhrase < 0 || S.textPhrase >= n) S.textPhrase = 0;
+    const key = JSON.stringify([S.textInfo, n]);
+    if (S.textKey !== key) {
+      S.textKey = key;
+      const ti = S.textInfo || {};
+      log(`文本模式：${ti.phrases || n} 句 · ${ti.syllables || 0} 音节（`
+          + (ti.aligned ? '按音频包络对齐' : '没有音频，按节奏估算') + '）');
+    }
+  } else {
+    S.textPhrase = 0;
+    S.textKey = null;
+  }
   // 后端可能把素材自愈过（比如贴嘴 → 整图切换），用它回来的 spec 对齐，
   // 否则素材卡还显示「贴嘴」、模式按钮不亮，和实际画面不一致。
   if (m.spec) {
@@ -583,6 +682,7 @@ async function prepare() {
   renderShapes();
   applyMetaExtras(m);
   updateAssetSummary();
+  renderTextRow();
   refreshSuggestions();
   if ((m.warnings || []).length) {
     m.warnings.forEach((w) => log('⚠ ' + w));
@@ -746,6 +846,11 @@ function shapeFill(shape) {
   return SHAPE_FILL[String(shape)[0].toUpperCase()] || '#e8dce3';
 }
 
+function noteLabel(n) {
+  if (n && n[3]) return n[3];
+  return (n && n[2] > 0) ? noteName(n[2]) : '音节';
+}
+
 function noteName(p) {
   const n = Math.round(Number(p) || 0);
   return NOTE_NAMES[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1);
@@ -824,6 +929,204 @@ function eyeOverrideAt(note) {
   return null;
 }
 
+/* ---------------- 文本时间轴（文本模式） ---------------- */
+
+function isTextMode() {
+  return !!(S.meta && S.meta.source === 'text');
+}
+
+function textPhrases() {
+  return (S.meta && S.meta.text_phrases) || [];
+}
+
+function phraseAtTime(t) {
+  const ps = textPhrases();
+  for (let i = 0; i < ps.length; i++) {
+    if (t >= ps[i].start && t < ps[i].end) return i;
+  }
+  return -1;
+}
+
+function textGeometry() {
+  const c = $('#strip');
+  if (!c) return null;
+  const W = c.clientWidth, H = c.clientHeight;
+  if (!W || !H) return null;
+  const innerL = ROLL_PAD.l, innerR = W - ROLL_PAD.r;
+  const innerW = Math.max(1, innerR - innerL);
+  const dur = Math.max(0.001, S.duration || 0);
+  const ovTop = 6, ovH = 22;
+  const ps = textPhrases();
+  if (!ps.length) return null;
+  const pi = Math.max(0, Math.min(ps.length - 1,
+    Number.isInteger(S.textPhrase) ? S.textPhrase : 0));
+  const P = ps[pi];
+  const pSpan = Math.max(0.001, P.end - P.start);
+  const mapFull = (t) => innerL + Math.max(0, Math.min(1, t / dur)) * innerW;
+  const mapT = (t) => innerL + Math.max(0, Math.min(1, (t - P.start) / pSpan)) * innerW;
+  const timeAtX = (x) => P.start +
+    Math.max(0, Math.min(1, (x - innerL) / innerW)) * pSpan;
+  const mainTop = ovTop + ovH + 14;
+  const ribbonH = Math.max(28, Math.min(76, (H - mainTop - 18) * 0.72));
+  const ribbonY = mainTop + Math.max(0, (H - mainTop - 18 - ribbonH) / 2);
+  return { W, H, innerL, innerR, innerW, dur, ovTop, ovH, ps, pi, P,
+           mapFull, mapT, timeAtX, mainTop, ribbonY, ribbonH };
+}
+
+function pathRoundRect(g, x, y, w, h, r) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.lineTo(x + w - r, y);
+  g.quadraticCurveTo(x + w, y, x + w, y + r);
+  g.lineTo(x + w, y + h - r);
+  g.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  g.lineTo(x + r, y + h);
+  g.quadraticCurveTo(x, y + h, x, y + h - r);
+  g.lineTo(x, y + r);
+  g.quadraticCurveTo(x, y, x + r, y);
+  g.closePath();
+}
+
+function drawTextStrip(g, W, H) {
+  const ps = textPhrases();
+  if (!ps.length) {
+    g.fillStyle = '#c9b6c0';
+    g.textAlign = 'center';
+    g.font = '600 13px Nunito, sans-serif';
+    g.fillText('文本歌词还没有内容：点「编辑文本…」输入歌词', W / 2, H / 2);
+    return;
+  }
+  // 播放时自动跟着当前句走
+  if (S.playing) {
+    const at = phraseAtTime(S.t);
+    if (at >= 0 && at !== S.textPhrase) {
+      S.textPhrase = at;
+      S.noteSel = null;
+      const neEl = $('#note-edit');
+      if (neEl) neEl.classList.remove('on');
+    }
+  }
+  const geo = textGeometry();
+  if (!geo) return;
+  const { innerL, innerR, innerW, ovTop, ovH, pi, P, mapFull, mapT } = geo;
+
+  // ---- 顶部：全曲句条（点它换句） ----
+  ps.forEach((p, i) => {
+    const x0 = mapFull(p.start);
+    const x1 = mapFull(p.end);
+    const w = Math.max(2, x1 - x0 - 1.5);
+    const on = i === pi;
+    if (on) {
+      g.fillStyle = '#f3a9d2';
+      pathRoundRect(g, x0, ovTop, w, ovH, 5);
+      g.fill();
+      g.strokeStyle = '#a25f86'; g.lineWidth = 1.5; g.stroke();
+    } else {
+      g.fillStyle = (i % 2) ? '#efe1ea' : '#f6ecf2';
+      g.fillRect(x0, ovTop + 2, w, ovH - 4);
+    }
+    if (w >= 16) {
+      g.fillStyle = on ? '#5c2c45' : '#b3a0ab';
+      g.font = '700 10px Nunito, sans-serif';
+      g.textAlign = 'left';
+      g.fillText(String(i + 1), x0 + 3, ovTop + ovH - 5);
+    }
+  });
+  // 全曲播放位置（顶栏细线）
+  const fx = mapFull(S.t);
+  g.strokeStyle = 'rgba(162,95,134,.65)';
+  g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(fx, ovTop - 2); g.lineTo(fx, ovTop + ovH + 2); g.stroke();
+
+  // ---- 主区：当前句的音节带 ----
+  const ribbonY = geo.ribbonY;
+  const ribbonH = geo.ribbonH;
+  g.fillStyle = '#a08a97';
+  g.font = '700 11px Nunito, sans-serif';
+  g.textAlign = 'left';
+  g.fillText(`第 ${pi + 1} / ${ps.length} 句 · ${(P.end - P.start).toFixed(2)}s`, innerL, ribbonY - 7);
+  g.textAlign = 'right';
+  g.fillText('点上面的句条换句', innerR, ribbonY - 7);
+
+  g.fillStyle = '#fbf4f8';
+  pathRoundRect(g, innerL, ribbonY, innerW, ribbonH, Math.min(14, ribbonH / 3));
+  g.fill();
+
+  const blocks = (S.notes || []).filter((n) => n[0] >= P.start - 0.003 && n[0] < P.end - 0.0005);
+  const showShape = ribbonH >= 34;
+  for (const n of blocks) {
+    const [a, b, , text] = n;
+    const x0 = mapT(a);
+    const x1 = mapT(b);
+    const w = Math.max(2, x1 - x0);
+    const shape = shapeAtTime((a + b) / 2);
+    g.fillStyle = shapeFill(shape);
+    const r = Math.min(8, ribbonH / 4, w / 2);
+    pathRoundRect(g, x0, ribbonY, w, ribbonH, r);
+    g.fill();
+
+    // 手改标记（与卷帘一致：左上红点、右上眼睛）
+    if (mouthOverrideAt(n)) {
+      g.fillStyle = '#e0524a';
+      g.beginPath(); g.arc(x0 + 4, ribbonY + 4.5, 2.1, 0, Math.PI * 2); g.fill();
+    }
+    const eo = eyeOverrideAt(n);
+    if (eo) {
+      const cx = x0 + w - 5.5, cy = ribbonY + 5;
+      g.strokeStyle = '#6b4a80'; g.lineWidth = 1.4;
+      g.beginPath(); g.arc(cx, cy, 2.5, 0, Math.PI * 2);
+      if (eo.state === 'closed') { g.fillStyle = '#6b4a80'; g.fill(); } else g.stroke();
+    }
+
+    if (w >= 10 && text) {
+      const label = String(text);
+      const maxFs = Math.min(14, Math.max(8, ribbonH * (showShape ? 0.36 : 0.42)));
+      const fs = Math.max(7, Math.min(maxFs, (w - 6) / Math.max(1, label.length * 0.62)));
+      g.font = `800 ${fs.toFixed(1)}px Nunito, sans-serif`;
+      g.textAlign = 'center';
+      g.fillStyle = 'rgba(70,40,60,.82)';
+      g.fillText(label, x0 + w / 2, ribbonY + ribbonH * (showShape ? 0.44 : 0.55));
+      if (showShape && w >= 20) {
+        g.font = '700 9px Nunito, sans-serif';
+        g.fillStyle = 'rgba(90,60,80,.55)';
+        g.fillText(shape === 'closed' ? '闭' : String(shape || '').slice(0, 2),
+                   x0 + w / 2, ribbonY + ribbonH - 6);
+      }
+    }
+
+    if (S.noteSel && Math.abs(S.noteSel[0] - a) < 1e-4) {
+      g.strokeStyle = '#a25f86';
+      g.lineWidth = 2;
+      pathRoundRect(g, x0 - 1, ribbonY - 1, w + 2, ribbonH + 2, r + 1);
+      g.stroke();
+    }
+  }
+
+  // 当前句内的播放头
+  if (S.t >= P.start - 0.001 && S.t <= P.end + 0.001) {
+    const px = mapT(Math.max(P.start, Math.min(P.end, S.t)));
+    g.strokeStyle = '#a25f86';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(px, ribbonY - 6);
+    g.lineTo(px, ribbonY + ribbonH + 6);
+    g.stroke();
+    g.fillStyle = '#a25f86';
+    g.beginPath();
+    g.moveTo(px - 5, ribbonY - 10); g.lineTo(px + 5, ribbonY - 10);
+    g.lineTo(px, ribbonY - 2); g.closePath(); g.fill();
+  }
+
+  // 句起止时间
+  g.fillStyle = '#b9a2ae';
+  g.font = '600 10px Nunito, sans-serif';
+  g.textAlign = 'left';
+  g.fillText(P.start.toFixed(2) + 's', innerL, H - 4);
+  g.textAlign = 'right';
+  g.fillText(P.end.toFixed(2) + 's', innerR, H - 4);
+}
+
 function drawStrip() {
   const c = $('#strip');
   if (!c) return;
@@ -844,6 +1147,8 @@ function drawStrip() {
     g.fillText('素材就绪后这里显示钢琴卷帘', W / 2, H / 2);
     return;
   }
+
+  if (isTextMode()) { drawTextStrip(g, W, H); return; }
 
   // 播放时视窗自动跟随（播放头快到右边缘就把窗口往前推）
   if (S.playing && S.view && S.view.t1 > S.view.t0 && S.duration) {
@@ -1104,6 +1409,10 @@ function tick() {
 
 function seek(t) {
   S.t = Math.max(0, Math.min(t, S.duration || 0));
+  if (isTextMode()) {
+    const idx = phraseAtTime(S.t);
+    if (idx >= 0) S.textPhrase = idx;
+  }
   const au = $('#au');
   if (S.hasAudio && au) { try { au.currentTime = S.t; } catch (e) { } }
   S.lastFrameT = -1;
@@ -1264,6 +1573,36 @@ function bind() {
     return m.v0 + k * (m.v1 - m.v0);
   };
 
+  const textNoteAt = (clientX, clientY) => {
+    const geo = textGeometry();
+    if (!geo || !geo.P) return null;
+    const rect = roll.getBoundingClientRect();
+    const y = clientY - rect.top;
+    if (y < geo.ribbonY - 3 || y > geo.ribbonY + geo.ribbonH + 3) return null;
+    const t = geo.timeAtX(clientX - rect.left);
+    for (const n of (S.notes || [])) {
+      if (n[0] < geo.P.start - 0.003 || n[0] >= geo.P.end - 0.0005) continue;
+      if (t >= n[0] && t < n[1]) return n;
+    }
+    return null;
+  };
+
+  const textPhraseAtPoint = (clientX, clientY) => {
+    const geo = textGeometry();
+    if (!geo) return -1;
+    const rect = roll.getBoundingClientRect();
+    const y = clientY - rect.top;
+    if (y < geo.ovTop - 5 || y > geo.ovTop + geo.ovH + 5) return -1;
+    const x = Math.max(0, Math.min(geo.innerW, clientX - rect.left - geo.innerL));
+    const t = (x / geo.innerW) * geo.dur;
+    let best = -1, bd = Infinity;
+    geo.ps.forEach((p, i) => {
+      const d = t < p.start ? p.start - t : (t > p.end ? t - p.end : 0);
+      if (d < bd) { bd = d; best = i; }
+    });
+    return best;
+  };
+
   const rollNoteAt = (clientX, clientY) => {
     const t = rollTimeAt(clientX);
     const m = rollMetrics();
@@ -1359,7 +1698,7 @@ function bind() {
       S.redo = [];
     }
     await prepare();
-    log(`音符「${note[3] || noteName(note[2])}」口型 → ${v === 'auto' ? '自动' : v}`);
+    log(`${isTextMode() ? '音节' : '音符'}「${noteLabel(note)}」口型 → ${v === 'auto' ? '自动' : v}`);
     if (S.notePos) openNoteEdit(note, S.notePos.x, S.notePos.y);
   }
 
@@ -1370,7 +1709,7 @@ function bind() {
     if (!r || !r.ok) { log('改眼睛失败：' + ((r && r.error) || '')); return; }
     S.eyeOverrides = r.eye_overrides || [];
     await prepare();
-    log(`音符「${note[3] || noteName(note[2])}」眼睛 → `
+    log(`${isTextMode() ? '音节' : '音符'}「${noteLabel(note)}」眼睛 → `
         + (v === 'auto' ? '自动' : (v === 'closed' ? '闭眼' : '睁眼')));
     if (S.notePos) openNoteEdit(note, S.notePos.x, S.notePos.y);
   }
@@ -1384,7 +1723,7 @@ function bind() {
     const curE = eyeOverrideAt(note);
     ne.innerHTML = '';
     const head = el('div', 'ne-head');
-    head.appendChild(el('b', null, `${text || '—'} · ${noteName(p)}`));
+    head.appendChild(el('b', null, `${text || '音节'}${p > 0 ? ' · ' + noteName(p) : ''}`));
     head.appendChild(el('span', 'ne-meta', `${(b - a).toFixed(2)}s · ${a.toFixed(2)}s 起`));
     const close = el('button', 'ne-close', '✕');
     close.onclick = hideNoteEdit;
@@ -1440,11 +1779,16 @@ function bind() {
   roll.addEventListener('pointerdown', (e) => {
     if (!S.meta) return;
     pause();
+    if (isTextMode()) {
+      S.textDown = { x: e.clientX, y: e.clientY };
+      return;
+    }
     const r = rollRange();
     rollDrag = { x: e.clientX, v0: r.v0, v1: r.v1, moved: false };
     try { roll.setPointerCapture(e.pointerId); } catch (err) { }
   });
   roll.addEventListener('pointermove', (e) => {
+    if (isTextMode()) return;
     if (!rollDrag) return;
     const dx = e.clientX - rollDrag.x;
     if (!rollDrag.moved && Math.abs(dx) < 5) return;
@@ -1460,6 +1804,31 @@ function bind() {
     drawStrip();
   });
   roll.addEventListener('pointerup', (e) => {
+    if (isTextMode()) {
+      const d = S.textDown;
+      S.textDown = null;
+      if (!d || Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 6) return;
+      const pi = textPhraseAtPoint(e.clientX, e.clientY);
+      if (pi >= 0) {
+        S.textPhrase = pi;
+        hideNoteEdit();
+        const p = textPhrases()[pi];
+        if (p) seek(p.start + 0.001);
+        return;
+      }
+      const note = textNoteAt(e.clientX, e.clientY);
+      if (note) { openNoteEdit(note, e.clientX, e.clientY); return; }
+      hideNoteEdit();
+      const geo = textGeometry();
+      if (geo && geo.P) {
+        const rect = roll.getBoundingClientRect();
+        const y = e.clientY - rect.top;
+        if (y >= geo.ribbonY && y <= geo.ribbonY + geo.ribbonH) {
+          seek(geo.timeAtX(e.clientX - rect.left));
+        }
+      }
+      return;
+    }
     if (!rollDrag) return;
     const moved = rollDrag.moved;
     rollDrag = null;
@@ -1470,6 +1839,7 @@ function bind() {
   });
   roll.addEventListener('wheel', (e) => {
     if (!S.meta) return;
+    if (isTextMode()) return;      // 文本模式：让页面正常滚动，不抢滚轮
     e.preventDefault();
     const unit = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? 100 : 1);
     const notches = (e.deltaY * unit) / 100;
@@ -1492,11 +1862,25 @@ function bind() {
   }, { passive: false });
   // 双击音符 = 选中它（不再双击回到全曲；要复位用「全曲」按钮）
   roll.addEventListener('dblclick', (e) => {
+    if (isTextMode()) {
+      const note = textNoteAt(e.clientX, e.clientY);
+      if (note) openNoteEdit(note, e.clientX, e.clientY);
+      return;
+    }
     const note = rollNoteAt(e.clientX, e.clientY);
     if (note) openNoteEdit(note, e.clientX, e.clientY);
   });
   const fitBtn = $('#roll-fit');
-  if (fitBtn) fitBtn.onclick = () => { setView({ t0: 0, t1: 0, vzoom: 1, vcenter: null }); hideNoteEdit(); };
+  if (fitBtn) fitBtn.onclick = () => {
+    if (isTextMode()) {
+      S.textPhrase = 0;
+      hideNoteEdit();
+      seek(0);
+      return;
+    }
+    setView({ t0: 0, t1: 0, vzoom: 1, vcenter: null });
+    hideNoteEdit();
+  };
   const zin = $('#roll-zoom-in');
   if (zin) zin.onclick = () => zoomRoll(0.65);
   const zout = $('#roll-zoom-out');
@@ -2047,6 +2431,10 @@ function bindExtra() {
   $('#proj-save').onclick = saveProject;
   $('#proj-open').onclick = openProject;
   $('#btn-tracks').onclick = openTracks;
+  const teBtn = $('#text-edit');
+  if (teBtn) teBtn.onclick = openTextEdit;
+  const tsw = $('#text-mode-sw');
+  if (tsw) tsw.onclick = toggleTextMode;
   const chip = $('#cur-track');
   if (chip) chip.onclick = openTracks;   // 顶栏轨道标签也能点开选择
   $('#btn-shapes').onclick = openShapes;
@@ -2221,6 +2609,19 @@ function applyMetaExtras(m) {
       ? `轨道（${m.track_index + 1}/${m.tracks.length}）…` : '轨道…';
   }
   updateTrackChip(m);
+  const isTxt = (m.source === 'text');
+  const rt = $('#roll-title');
+  if (rt) rt.textContent = isTxt ? '文本时间轴' : '钢琴卷帘';
+  const rh = $('#roll-hint');
+  if (rh) {
+    rh.textContent = isTxt
+      ? '点上面的句条换句 · 点音节块改口型/眼睛 · 空格播放'
+      : '滚轮平移 · Ctrl+滚轮 横向缩放 · Alt+滚轮 纵向缩放 · 双击音符编辑';
+  }
+  ['#roll-zoom-in', '#roll-zoom-out'].forEach((id) => {
+    const b = $(id);
+    if (b) b.style.display = isTxt ? 'none' : '';
+  });
   if (m.demo) {
     setStatus('演示模式：没有乐谱，口型循环', 'warn');
     $('#start').disabled = true;
@@ -2414,7 +2815,10 @@ async function openMouthExport() {
 
 function openSrtExport() {
   if (!S.meta || !S.duration) { log('还没有素材/乐谱，导不出字幕'); return; }
-  const tracks = (S.meta.tracks || []);
+  const isTxt = isTextMode();
+  const tracks = isTxt
+    ? [{ index: 0, name: '文本歌词', singer: '', notes: (S.notes || []).length, duration: S.duration }]
+    : (S.meta.tracks || []);
   if (!tracks.length) { log('这个工程没有可导出的轨道'); return; }
 
   let mode = 'line';        // line=按句合并；syllable=每个音符一条
@@ -2428,7 +2832,7 @@ function openSrtExport() {
   const trackLabel = (i) => {
     const t = tracks.find((x) => x.index === i);
     if (!t) return '轨道 ' + (i + 1);
-    return `${t.name}${t.singer ? ' · ' + t.singer : ''}（${t.notes} 音符 · ${Math.round(t.duration)}s）`;
+    return `${t.name}${(!isTxt && t.singer) ? ' · ' + t.singer : ''}（${t.notes} ${isTxt ? '音节' : '音符'} · ${Math.round(t.duration)}s）`;
   };
 
   const refresh = async () => {
@@ -2483,8 +2887,8 @@ function openSrtExport() {
         const mid = el('div');
         mid.append(el('div', null, `${t.index + 1}. ${t.name}`),
                    el('div', 'meta',
-                      `${t.singer || '无音色'} · ${t.notes} 音符 · ${Math.round(t.duration)}s` +
-                      (t.index === S.meta.track_index ? ' · 当前轨道' : '')));
+                      `${isTxt ? '文本模式' : (t.singer || '无音色')} · ${t.notes} ${isTxt ? '音节' : '音符'} · ${Math.round(t.duration)}s` +
+                      (!isTxt && t.index === S.meta.track_index ? ' · 当前轨道' : '')));
         item.append(radio, mid, el('div', 'hint', ''));
         item.onclick = () => {
           track = t.index;
@@ -2515,7 +2919,9 @@ function openSrtExport() {
         clearTimeout(gapTimer);
         gapTimer = setTimeout(refresh, 400);
       };
-      r2.append(gi, el('span', 'hint', '停顿超过这么多秒就断成下一条（按句模式有效）'));
+      r2.append(gi, el('span', 'hint', isTxt
+        ? '文本模式按行导出（逐音节模式才拆到音节）'
+        : '停顿超过这么多秒就断成下一条（按句模式有效）'));
       body.appendChild(r2);
 
       const r3 = el('label', 'ck-row');
