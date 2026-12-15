@@ -100,8 +100,11 @@ function updateAssetSummary() {
   const n = (S.meta && (S.meta.shapes || []).length) || 0;
   bits.push(n ? `✓口型${n}` : '✗口型');
   const nt = (S.tracks || []).length;
-  if (S.meta && S.meta.source === 'text') bits.push('✓文本');
-  else bits.push(nt ? `✓乐谱${nt}轨` : (S.spec.midi ? '✓乐谱' : '✗乐谱'));
+  if (S.meta && S.meta.source === 'text') bits.push('✓台词');
+  else if (nt) bits.push(`✓乐谱${nt}轨`);
+  else if (S.spec.midi) bits.push('✓乐谱');
+  else if (S.spec.subtitle) bits.push('✓字幕');
+  else bits.push('✗台词/乐谱');
   if (S.spec.audio) bits.push('✓音频');
   sum.textContent = bits.join(' ');
 }
@@ -194,6 +197,39 @@ function renderAssets() {
   const mir = $('#mouth_mirror');
   if (mir) mir.setAttribute('aria-checked', String(!!S.adv.mouth_mirror));
   renderTextRow();
+  syncCanvasButtons();
+}
+
+const CANVAS_PRESETS = {
+  auto: ['0', '0'],
+  portrait: ['1080', '1920'],
+  landscape: ['1920', '1080'],
+};
+
+function syncCanvasButtons() {
+  const cw = String(S.adv.canvas_w ?? '0').trim() || '0';
+  const ch = String(S.adv.canvas_h ?? '0').trim() || '0';
+  const cur = (cw === '0' && ch === '0') ? 'auto'
+    : (cw === '1080' && ch === '1920') ? 'portrait'
+    : (cw === '1920' && ch === '1080') ? 'landscape' : 'custom';
+  document.querySelectorAll('[data-canvas]').forEach((b) => {
+    b.classList.toggle('on', b.dataset.canvas === cur);
+  });
+}
+
+function setCanvasPreset(kind) {
+  const v = CANVAS_PRESETS[kind];
+  if (!v) return;
+  S.adv.canvas_w = v[0];
+  S.adv.canvas_h = v[1];
+  const a = document.querySelector('[data-key="canvas_w"]');
+  const b = document.querySelector('[data-key="canvas_h"]');
+  if (a) a.value = v[0];
+  if (b) b.value = v[1];
+  syncCanvasButtons();
+  scheduleApply(true);
+  log(kind === 'auto' ? '画幅：跟随立绘'
+    : (kind === 'portrait' ? '画幅：竖屏 1080×1920' : '画幅：横屏 1920×1080'));
 }
 
 function renderTextRow() {
@@ -207,15 +243,23 @@ function renderTextRow() {
     sum.classList.add('empty');
     sum.title = '';
   } else {
-    const lines = txt.split(/\r?\n/).filter((x) => x.trim()).length;
+    const rawLines = txt.split(/\r?\n/).filter((x) => x.trim()).length;
     const ti = (S.meta && S.meta.source === 'text' && S.meta.text_info) || null;
+    // 一句长台词会被自动按句末标点断成多句，这里以后端的实际句数为准
+    const lines = (ti && ti.phrases) ? ti.phrases : rawLines;
     sum.textContent = `${lines}句` + (ti ? `·${ti.syllables}音` : '') + (on ? '' : '（关）');
     sum.classList.remove('empty');
     sum.title = txt.slice(0, 300);
   }
   if (sw) sw.setAttribute('aria-checked', String(on));
   const row = $('#text-row');
-  if (row) row.classList.toggle('on', on);
+  const noScore = !S.spec.midi && !S.spec.subtitle;
+  if (row) {
+    row.classList.toggle('on', on);
+    row.classList.toggle('primary', noScore);   // 没乐谱/字幕时，台词文本就是主入口
+  }
+  const rec = $('#text-rec');
+  if (rec) rec.hidden = !noScore;
 }
 
 function openTextEdit() {
@@ -236,12 +280,13 @@ function openTextEdit() {
       + (S.spec.audio ? '（导出时按音频包络对齐）'
                       : `（没有音频，按节奏估算约 ${r.seconds} 秒）`);
   };
-  modal('文本歌词（直接输入文字对口型）',
-    '一行一句；标点、空行都会留停顿。有音频时按音频总长和声音包络（换气/静音）分配时间；'
-    + '没有音频按每音节约 0.28 秒估算。中文每字、日文假名/汉字（词级读音）、英文按单词、罗马音都能直接输入。',
+  modal('台词文本（直接输入文字对口型）',
+    '一行一句；整段直接粘贴会自动按句号/问号/感叹号断句（标点、空行也会留停顿）。'
+    + '有音频时按音频总长和声音包络（换气/静音）分配时间；没有音频按每音节约 0.28 秒估算。'
+    + '中文每字、日文假名/汉字（词级读音）、英文按单词、罗马音都能直接输入。',
     (body) => {
       ta = el('textarea', 'clay-input text-lyrics');
-      ta.placeholder = '一行一句，例如：\nあめのにおいになつかしくなるのはなぜでしょうか\n看过很多次的天空\nNever gonna give you up\n（罗马音也支持：a me no ni o i ...）';
+      ta.placeholder = '直接粘贴整段台词或歌词也可以，例如：\n今天天气很好，我们出去走走吧！\nあめのにおいになつかしくなるのはなぜでしょうか\nNever gonna give you up\n（罗马音也支持：a me no ni o i ...）';
       ta.value = text;
       ta.oninput = () => {
         text = ta.value;
@@ -256,11 +301,11 @@ function openTextEdit() {
     async () => {
       const val = text || '';
       const r = await api('set_text', { text: val, enabled: !!val.trim() });
-      if (!r || r.ok === false) { log('保存文本失败：' + ((r && r.error) || '')); return; }
+      if (!r || r.ok === false) { log('保存台词失败：' + ((r && r.error) || '')); return; }
       S.spec = r.spec;
       renderAssets();
       scheduleApply(true);
-      log(val.trim() ? '文本歌词已保存，文本模式已开启' : '文本歌词已清空，文本模式已关闭');
+      log(val.trim() ? '台词文本已保存，台词模式已开启' : '台词文本已清空，台词模式已关闭');
     }, '保存并启用');
 }
 
@@ -269,12 +314,12 @@ async function toggleTextMode() {
   if (!txt) { openTextEdit(); return; }
   const on = !!S.spec.text_mode;
   const r = await api('set_text', { text: S.spec.lyrics_text, enabled: !on });
-  if (!r || r.ok === false) { log('切换文本模式失败：' + ((r && r.error) || '')); return; }
+  if (!r || r.ok === false) { log('切换台词模式失败：' + ((r && r.error) || '')); return; }
   S.spec = r.spec;
   renderAssets();
   scheduleApply(true);
-  log(!on ? '文本模式：已开启（用文本歌词驱动口型）'
-          : '文本模式：已关闭（改用乐谱/字幕）');
+  log(!on ? '台词模式：已开启（用台词文本驱动口型）'
+          : '台词模式：已关闭（改用乐谱/字幕）');
 }
 
 async function setAsset(key, path) {
@@ -626,8 +671,17 @@ async function prepare() {
     S.meta = null;
     S.duration = 0;
     setStatus('素材不足：' + (m.error || '缺文件'), 'bad');
-    $('#screen').innerHTML = '<div class="placeholder">' +
-      '还差素材：' + (m.error || '需要立绘 + 口型 + 乐谱') + '</div>';
+    const scr = $('#screen');
+    scr.innerHTML = '<div class="placeholder">' +
+      '还差素材：' + (m.error || '需要立绘 + 口型 + 台词（或乐谱）') + '</div>';
+    const ph = scr.querySelector('.placeholder');
+    if (ph && !S.spec.midi && !S.spec.subtitle) {
+      // 没有乐谱/字幕：把「粘贴台词」放在最显眼的占位区，作为主入口
+      ph.appendChild(el('div', 'hint', '没有乐谱也可以：粘贴台词、选好音频就能对口型'));
+      const btn = el('button', 'clay-btn small', '粘贴台词…');
+      btn.onclick = openTextEdit;
+      ph.appendChild(btn);
+    }
     $('#modbar').innerHTML = '';
     drawStrip();
     return;
@@ -661,7 +715,7 @@ async function prepare() {
     if (S.textKey !== key) {
       S.textKey = key;
       const ti = S.textInfo || {};
-      log(`文本模式：${ti.phrases || n} 句 · ${ti.syllables || 0} 音节（`
+      log(`台词文本：${ti.phrases || n} 句 · ${ti.syllables || 0} 音节（`
           + (ti.aligned ? '按音频包络对齐' : '没有音频，按节奏估算') + '）');
     }
   } else {
@@ -683,6 +737,7 @@ async function prepare() {
   applyMetaExtras(m);
   updateAssetSummary();
   renderTextRow();
+  syncCanvasButtons();
   refreshSuggestions();
   if ((m.warnings || []).length) {
     m.warnings.forEach((w) => log('⚠ ' + w));
@@ -994,7 +1049,7 @@ function drawTextStrip(g, W, H) {
     g.fillStyle = '#c9b6c0';
     g.textAlign = 'center';
     g.font = '600 13px Nunito, sans-serif';
-    g.fillText('文本歌词还没有内容：点「编辑文本…」输入歌词', W / 2, H / 2);
+    g.fillText('台词文本还没有内容：点「粘贴台词…」输入', W / 2, H / 2);
     return;
   }
   // 播放时自动跟着当前句走
@@ -2435,6 +2490,9 @@ function bindExtra() {
   if (teBtn) teBtn.onclick = openTextEdit;
   const tsw = $('#text-mode-sw');
   if (tsw) tsw.onclick = toggleTextMode;
+  document.querySelectorAll('[data-canvas]').forEach((b) => {
+    b.onclick = () => setCanvasPreset(b.dataset.canvas);
+  });
   const chip = $('#cur-track');
   if (chip) chip.onclick = openTracks;   // 顶栏轨道标签也能点开选择
   $('#btn-shapes').onclick = openShapes;
@@ -2817,7 +2875,7 @@ function openSrtExport() {
   if (!S.meta || !S.duration) { log('还没有素材/乐谱，导不出字幕'); return; }
   const isTxt = isTextMode();
   const tracks = isTxt
-    ? [{ index: 0, name: '文本歌词', singer: '', notes: (S.notes || []).length, duration: S.duration }]
+    ? [{ index: 0, name: '台词文本', singer: '', notes: (S.notes || []).length, duration: S.duration }]
     : (S.meta.tracks || []);
   if (!tracks.length) { log('这个工程没有可导出的轨道'); return; }
 
@@ -2887,7 +2945,7 @@ function openSrtExport() {
         const mid = el('div');
         mid.append(el('div', null, `${t.index + 1}. ${t.name}`),
                    el('div', 'meta',
-                      `${isTxt ? '文本模式' : (t.singer || '无音色')} · ${t.notes} ${isTxt ? '音节' : '音符'} · ${Math.round(t.duration)}s` +
+                      `${isTxt ? '台词模式' : (t.singer || '无音色')} · ${t.notes} ${isTxt ? '音节' : '音符'} · ${Math.round(t.duration)}s` +
                       (!isTxt && t.index === S.meta.track_index ? ' · 当前轨道' : '')));
         item.append(radio, mid, el('div', 'hint', ''));
         item.onclick = () => {
@@ -2920,7 +2978,7 @@ function openSrtExport() {
         gapTimer = setTimeout(refresh, 400);
       };
       r2.append(gi, el('span', 'hint', isTxt
-        ? '文本模式按行导出（逐音节模式才拆到音节）'
+        ? '台词模式按行导出（逐音节模式才拆到音节）'
         : '停顿超过这么多秒就断成下一条（按句模式有效）'));
       body.appendChild(r2);
 

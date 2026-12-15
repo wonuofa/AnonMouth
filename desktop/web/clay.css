@@ -817,3 +817,20 @@ body.dragging .card { box-shadow: 0 0 0 3px rgba(248,180,217,.5), var(--shadow-c
   white-space: pre-wrap; background: #fffafd;
 }
 .text-stat { color: #5d8fa7; font-weight: 700; }
+
+/* 台词文本：没有乐谱/字幕时的推荐主入口 */
+.tag-rec {
+  display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 999px;
+  background: #f8b4d9; color: #6a2f50; font-size: 9.5px; font-weight: 800;
+  vertical-align: 1px;
+}
+.text-row.primary {
+  background: #fff5fa;
+  box-shadow: inset 2px 2px 6px rgba(255,255,255,.9),
+              inset -2px -2px 6px rgba(124,63,88,.05),
+              0 0 0 2px rgba(248,180,217,.70);
+}
+#canvas-row { flex-wrap: wrap; align-items: center; }
+#canvas-row .clay-btn.on { background: #f8b4d9; color: #6a2f50; }
+.screen .placeholder .hint { margin-top: 10px; font-size: 12px; }
+.screen .placeholder .clay-btn { margin-top: 8px; }

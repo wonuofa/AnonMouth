@@ -308,6 +308,46 @@ def main() -> int:
               f"{len(mj.get('text_phrases') or [])} 句 / {len(mj.get('notes') or [])} 块")
         check("日英混合可生成预览帧", len(api.frame(0.8, 220, 80)) > 1000)
 
+        # ⑪ 粘贴自动按句末标点断句 / 解说预设 / 竖屏画幅
+        from lipsync.text_lyrics import parse_text
+        _s1 = parse_text("今天天气很好。我们出去走走吧！你觉得呢？", "auto")
+        check("整段中文自动按句末标点断句", [p.text for p in _s1] ==
+              ["今天天气很好。", "我们出去走走吧！", "你觉得呢？"],
+              str([p.text for p in _s1]))
+        _s2 = parse_text("Hello world. Never gonna give you up! Really?", "auto")
+        check("整段英文自动断句", len(_s2) == 3, str([p.text for p in _s2]))
+        _s3 = parse_text("Mr. Smith said hi. Bye.", "auto")
+        check("英文缩写不误拆（Mr.）", len(_s3) == 2, str([p.text for p in _s3]))
+
+        api.set_text("第一句。第二句！第三句？", True)
+        api.STATE["spec"]["audio"] = None
+        api._invalidate()
+        bld = api.build(force=True)
+        m_sent = api.meta()
+        check("整段台词粘进接口后按 3 句构建",
+              m_sent.get("source") == "text"
+              and len(m_sent.get("text_phrases") or []) == 3, str(len(m_sent.get("text_phrases") or [])))
+
+        from gui import BUILTIN_PRESETS
+        check("内置「解说 / 手书（说话感）」预设存在",
+              "解说 / 手书（说话感）" in BUILTIN_PRESETS)
+        rp = api.apply_preset("解说 / 手书（说话感）")
+        check("解说预设可套用且关掉唱歌专属项",
+              bool(rp.get("ok"))
+              and api.STATE["advanced"].get("vowel_variant") is False
+              and api.STATE["advanced"].get("mod_enabled") is False
+              and api.STATE["advanced"].get("fb_enabled") is False
+              and str(api.STATE["advanced"].get("bounce_amp")) == "2.5",
+              str(rp.get("ok")))
+
+        api.STATE["advanced"]["canvas_w"] = "1080"
+        api.STATE["advanced"]["canvas_h"] = "1920"
+        api._invalidate()
+        bld = api.build(force=True)
+        m_v = api.meta()
+        check("竖屏画幅 1080×1920 生效",
+              m_v.get("canvas") == [1080, 1920], str(m_v.get("canvas")))
+
         # 选乐谱/字幕 → 自动退出文本模式（免得拖进去没反应）
         sub = tmp / "cue.srt"
         sub.write_text("1\n00:00:00,000 --> 00:00:01,000\nka\n", encoding="utf-8")

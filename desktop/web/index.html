@@ -42,19 +42,20 @@
         </div>
 
         <div class="asset-row custom-row text-row" id="text-row">
-          <div class="k">文本歌词（不靠乐谱，直接输入文字）</div>
+          <div class="k">台词文本 <span class="tag-rec" id="text-rec" hidden>推荐</span><br>不靠乐谱，直接粘贴文字</div>
           <div class="v empty" id="text-sum">未输入</div>
           <div class="ops">
             <button class="clay-switch tiny" id="text-mode-sw" aria-checked="false"
-                    title="开启：用文本歌词驱动口型（不再用乐谱/字幕）"></button>
-            <button class="clay-btn ghost small" id="text-edit" title="输入或修改歌词文本">编辑文本…</button>
+                    title="开启：用台词文本驱动口型（不再用乐谱/字幕）"></button>
+            <button class="clay-btn ghost small" id="text-edit" title="输入或粘贴台词 / 歌词（整段会自动按句末标点断句）">粘贴台词…</button>
           </div>
         </div>
 
         <div id="asset-rows"></div>
 
         <div class="hint" style="margin-top:6px">
-          没有乐谱/字幕？点上面的「编辑文本…」直接输入歌词：一行一句，有音频时按声音包络（换气/静音）对齐。
+          没有乐谱/字幕？点上面的「粘贴台词…」：整段直接粘，会自动按句号/问号/感叹号断句；
+          有音频按声音包络（换气/静音）对齐。想省事可在下面「效果预设」选「解说 / 手书（说话感）」。
           纯音频自动识别仍需 WhisperX，图形界面不提供。
         </div>
 
@@ -85,6 +86,12 @@
         </div>
         <div class="mini-row">
           <button class="clay-btn ghost small" id="btn-tracks">轨道...</button>
+        </div>
+        <div class="mini-row" id="canvas-row">
+          <span class="hint" style="align-self:center">画幅：</span>
+          <button class="clay-btn ghost small" data-canvas="auto" title="画幅跟立绘尺寸一样">跟随立绘</button>
+          <button class="clay-btn ghost small" data-canvas="portrait" title="竖屏 1080×1920（手书 / 解说 / 短视频）">竖屏 9:16</button>
+          <button class="clay-btn ghost small" data-canvas="landscape" title="横屏 1920×1080">横屏 16:9</button>
         </div>
 
         <div class="field span2" style="margin-top:10px">
@@ -118,7 +125,7 @@
         <div class="preview-body">
           <div class="preview-stage" id="stage">
           <div class="screen" id="screen">
-            <div class="placeholder">选好立绘、口型和乐谱后，这里自动加载预览</div>
+            <div class="placeholder">选好立绘、口型和台词（或乐谱）后，这里自动加载预览</div>
             <div class="cbox hidden" id="cbox">
               <div class="cframe" id="cframe"></div>
               <span class="cgrip" id="cgrip" title="拖动立绘">✥</span>

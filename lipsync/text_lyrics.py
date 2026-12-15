@@ -403,8 +403,48 @@ def split_units(line: str, language: str = "auto") -> list[TextUnit]:
     return units
 
 
+_SENT_END = re.compile(
+    r"(?:[。！？!?…]+[」』”’\"'）)\]】》]*|[.]+(?=\s|$)[」』”’\"'）)\]】》]*)"
+)
+_ABBR = {"mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc",
+         "no", "fig", "vol"}
+
+
+def _split_sentences(line: str) -> list[str]:
+    """一行里如果有多句（句末标点后还有内容），自动拆成多句。
+
+    中文/日文：`。！？!?…`；英文：`.!?` 后面跟空白或行尾才断（小数点/缩写不乱拆）。
+    引号/括号跟着前一句走；没有句末标点就保持整行不变。
+    """
+    line = str(line or "").strip()
+    if not line:
+        return []
+    out: list[str] = []
+    start = 0
+    for m in _SENT_END.finditer(line):
+        matched = m.group(0)
+        if matched.startswith("."):
+            # 英文缩写（Mr. / Dr. / e.g. 的单字母）不当句末
+            w = re.search(r"([A-Za-z]+)$", line[:m.start()])
+            if w and (w.group(1).lower() in _ABBR or len(w.group(1)) == 1):
+                continue
+        end = m.end()
+        chunk = line[start:end].strip()
+        if chunk:
+            out.append(chunk)
+        start = end
+    tail = line[start:].strip()
+    if tail:
+        out.append(tail)
+    return out or [line]
+
+
 def parse_text(text: str, language: str = "auto") -> list[TextPhrase]:
-    """整段文本 → 句列表（一行一句；空行只增加停顿）。"""
+    """整段文本 → 句列表。
+
+    - 一行一句；一行里有多句（句号/问号/感叹号隔开）会自动断成多句；
+    - 空行只增加停顿。
+    """
     raw_lines = str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     phrases: list[TextPhrase] = []
     blanks = 0
@@ -413,14 +453,15 @@ def parse_text(text: str, language: str = "auto") -> list[TextPhrase]:
         if not line:
             blanks += 1
             continue
-        units = split_units(line, language)
-        if not units:
-            continue
-        ph = TextPhrase(text=line, units=units)
-        if phrases:
-            phrases[-1].gap_after += blanks * BLANK_LINE_EXTRA
-        blanks = 0
-        phrases.append(ph)
+        for sent in _split_sentences(line):
+            units = split_units(sent, language)
+            if not units:
+                continue
+            ph = TextPhrase(text=sent, units=units)
+            if phrases:
+                phrases[-1].gap_after += blanks * BLANK_LINE_EXTRA
+            blanks = 0
+            phrases.append(ph)
     return phrases
 
 

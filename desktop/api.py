@@ -186,7 +186,7 @@ def _sync_language() -> None:
 
 
 def set_text(text: str = "", enabled=None):
-    """保存文本歌词；enabled=True 启用文本模式（清空文字时自动关闭）。"""
+    """保存台词文本；enabled=True 启用文本模式（清空文字时自动关闭）。"""
     STATE["spec"]["lyrics_text"] = str(text or "")
     if enabled is not None:
         STATE["spec"]["text_mode"] = bool(enabled)
@@ -1100,7 +1100,7 @@ def _track_line(cfg):
         info = cfg.get("text_info") or {}
         ph = cfg.get("text_phrases") or []
         how = "音频包络对齐" if info.get("aligned") else "节奏估算"
-        return f"文本歌词 · {len(ph)} 句 · {info.get('syllables', 0)} 音节 · {how}"
+        return f"台词文本 · {len(ph)} 句 · {info.get('syllables', 0)} 音节 · {how}"
     if not spec.get("midi"):
         return ""
     name = Path(spec["midi"]).name
@@ -1269,7 +1269,7 @@ def _output_stem() -> str:
     spec = STATE["spec"]
     if _text_active():
         a = _clean_stem(spec.get("audio")) if spec.get("audio") else ""
-        return (a + "_文本") if a else "文本歌词"
+        return (a + "_台词") if a else "台词文本"
     midi_stem = _clean_stem(spec.get("midi")) if spec.get("midi") else ""
     name = _track_name()
     track = _clean_stem(name) if name else ""

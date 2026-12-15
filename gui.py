@@ -1261,12 +1261,12 @@ def prepare_timeline(spec, anchor, language, log=lambda s: None):
             str(spec.get("lyrics_text") or ""), language,
             audio_path=spec.get("audio"))
         if not syllables:
-            raise ValueError("文本歌词里没有可识别的内容（检查是否输入了文字）")
+            raise ValueError("台词文本里没有可识别的内容（检查是否输入了文字）")
         cfg["text_phrases"] = text_phrases
         cfg["text_info"] = info
         how = ("按音频包络对齐" if info.get("aligned")
                else f"没有音频，按每音节约 {info.get('unit', 0.28)} 秒估算")
-        log(f"文本歌词：{info.get('phrases', 0)} 句 / {info.get('syllables', 0)} 个音节（{how}）")
+        log(f"台词文本：{info.get('phrases', 0)} 句 / {info.get('syllables', 0)} 个音节（{how}）")
     elif spec.get("midi"):
         # 统一走工程解析：MIDI / UST / SVP / VPR / VSQX 都返回「多轨道 + 参数曲线」
         track_index = int(spec.get("midi_track") or 0)
@@ -1734,6 +1734,22 @@ BUILTIN_PRESETS = {
         "bounce_decay": "0.01", "bounce_squash": "0.02", "bounce_ground": True,
         "bounce_lead": "0.06", "bounce_release": "0.25", "bounce_bridge": "0.4",
         "bounce_attack": "0.05",
+        "blink_min": "2.0", "blink_max": "4.6", "blink_dur": "0.12",
+        "blink_random": True,
+    },
+    # 解说 / 手书：给"用立绘说话"的内容用，关掉唱歌专属动作，只留轻呼吸、轻弹跳、眨眼
+    "解说 / 手书（说话感）": {
+        "mouth_scale": "0.9", "char_scale": "0.9",
+        "breath_enabled": True, "breath": "0.004", "breath_period": "3.4",
+        "breath_ground": True, "breath_min_gap": "1.0",
+        "bounce_enabled": True, "bounce_amp": "2.5", "bounce_freq": "1.4",
+        "bounce_mode": "有音符时弹跳",
+        "bounce_decay": "0.02", "bounce_squash": "0", "bounce_squash_h": "0",
+        "bounce_ground": True, "bounce_lead": "0.04", "bounce_release": "0.18",
+        "bounce_bridge": "0.35", "bounce_attack": "0.05",
+        "spin_enabled": False, "kf_enabled": False, "pulse_enabled": False,
+        "vowel_variant": False, "mod_enabled": False, "dyn_enabled": False,
+        "fb_enabled": False,
         "blink_min": "2.0", "blink_max": "4.6", "blink_dur": "0.12",
         "blink_random": True,
     },
