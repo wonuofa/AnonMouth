@@ -271,6 +271,43 @@ def main() -> int:
             check("SRT 行文本是原文",
                   "a me no ni o i" in body and "看过很多次的天空" in body)
 
+        # ⑩ 直接输入日语 / 英语（不靠罗马音）
+        from lipsync.text_lyrics import build_text_syllables
+
+        def _vv(sy):
+            ms = getattr(sy, "morae", None) or []
+            return [list(m.vowels) for m in ms]
+
+        ja_syl, _, _ = build_text_syllables("君の名前を呼んだ、空を見上げた。", "auto")
+        ja_texts = [s.text for s in ja_syl]
+        k = ja_texts.index("見")
+        check("日文汉字按词级读音（見上げ → みあげ）",
+              _vv(ja_syl[k]) == [["I"]] and _vv(ja_syl[k + 1]) == [["A"]]
+              and _vv(ja_syl[k + 2]) == [["E"]],
+              str([_vv(s) for s in ja_syl[k:k + 3]]))
+        name_sy = ja_syl[ja_texts.index("名前")]
+        no_sy = ja_syl[ja_texts.index("の")]
+        check("日文多拍汉字占更长时间",
+              (name_sy.end - name_sy.start) > (no_sy.end - no_sy.start) * 1.5,
+              f"{name_sy.end - name_sy.start:.2f}s vs {no_sy.end - no_sy.start:.2f}s")
+        en_syl, _, _ = build_text_syllables("Never gonna give you up", "auto")
+        check("英文按单词切分", [s.text for s in en_syl] == ["Never", "gonna", "give", "you", "up"],
+              str([s.text for s in en_syl]))
+        check("英文多音节词占更多时间",
+              (en_syl[1].end - en_syl[1].start) > (en_syl[4].end - en_syl[4].start) * 1.5,
+              f"{en_syl[1].end - en_syl[1].start:.2f}s vs {en_syl[4].end - en_syl[4].start:.2f}s")
+
+        api.STATE["spec"]["audio"] = None
+        api._invalidate()
+        api.set_text("君の名前を呼んだ\nNever gonna give you up", True)
+        bld = api.build(force=True)
+        mj = api.meta()
+        check("日英混合文本模式可构建",
+              mj.get("source") == "text" and len(mj.get("text_phrases") or []) == 2
+              and len(mj.get("notes") or []) > 10,
+              f"{len(mj.get('text_phrases') or [])} 句 / {len(mj.get('notes') or [])} 块")
+        check("日英混合可生成预览帧", len(api.frame(0.8, 220, 80)) > 1000)
+
         # 选乐谱/字幕 → 自动退出文本模式（免得拖进去没反应）
         sub = tmp / "cue.srt"
         sub.write_text("1\n00:00:00,000 --> 00:00:01,000\nka\n", encoding="utf-8")

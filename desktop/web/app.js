@@ -238,10 +238,10 @@ function openTextEdit() {
   };
   modal('文本歌词（直接输入文字对口型）',
     '一行一句；标点、空行都会留停顿。有音频时按音频总长和声音包络（换气/静音）分配时间；'
-    + '没有音频按每音节约 0.28 秒估算。中文每字、日文每假名、罗马音/英文按音节切。',
+    + '没有音频按每音节约 0.28 秒估算。中文每字、日文假名/汉字（词级读音）、英文按单词、罗马音都能直接输入。',
     (body) => {
       ta = el('textarea', 'clay-input text-lyrics');
-      ta.placeholder = '一行一句，例如：\na me no ni o i ni na tsu ka shi ku na ru no wa\n为什么闻起来有雨的味道呢';
+      ta.placeholder = '一行一句，例如：\nあめのにおいになつかしくなるのはなぜでしょうか\n看过很多次的天空\nNever gonna give you up\n（罗马音也支持：a me no ni o i ...）';
       ta.value = text;
       ta.oninput = () => {
         text = ta.value;

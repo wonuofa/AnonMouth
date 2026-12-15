@@ -10,10 +10,13 @@
 切分规则：
 
 - 中文：一个字一个音节；
-- 日文：假名一拍一个（拗音合在一起；促音、拨音、长音各占一拍），
-  汉字一字一个音节（读音交给 pykakasi，一字多拍时在该字时长内均分）；
+- 日文：假名一拍一个（拗音合在一起；促音、拨音、长音各占一拍）；
+  汉字按 **pykakasi 词级读音**（「見上げ」→ みあげ）取 Mora，再按字对齐：
+  字数=拍数的词逐字拆、字数不等的词整词一块；假名/汉字混排按整词读；
 - 拉丁：空格分词；连写的罗马音（``amenonioini…``）按罗马音音节切开；
   英文词按整词（连字符可拆音节）；纯拉丁且带汉字/假名的行按所在行语言走；
+- 每个音节都提前算好 Mora 并写进 Syllable，权重 = 拍数（英文多音节词、
+  日文多一拍汉字自动占更长时间）；
 - 标点 → 停顿；``ー - ～ ~`` → 延长前一个音节（不额外产生音节）。
 """
 
@@ -23,7 +26,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .g2p import _is_han, _is_hiragana, _is_katakana, _split_pinyin, _en_dict_morae
+from .g2p import (_is_han, _is_hiragana, _is_katakana, _split_pinyin,
+                  _en_dict_morae, _to_hiragana, _ja_parse_morae, text_to_morae)
 from .midi_parser import Syllable
 from .romaji import _CONS, _KEYS
 
@@ -46,11 +50,12 @@ _SMALL_KANA = set("ゃゅょぁぃぅぇぉゎャュョァィゥェォヮ")
 
 @dataclass
 class TextUnit:
-    """一个音节（显示文本 + 拍数权重 + 后面跟的停顿）。"""
+    """一个音节（显示文本 + 拍数权重 + 后面跟的停顿 + 预计算的 Mora）。"""
 
     text: str
     weight: float = 1.0
     pause_after: float = 0.0     # 单位：音节时长
+    morae: list | None = None    # 预计算的 Mora（None = 到时再算）
 
 
 @dataclass
@@ -108,56 +113,243 @@ def _split_romaji(run: str) -> list[str] | None:
     return out or None
 
 
-def _latin_units(run: str, line_lang: str) -> list[str]:
-    """一串拉丁字母 → 音节文本列表。"""
+_CMU = None
+
+
+def _en_known(word: str) -> bool:
+    """词是否在 cmudict 英文词典里（含短词；仅用于判断「这一行像不像英文」）。"""
+    global _CMU
+    try:
+        import cmudict
+        if _CMU is None:
+            _CMU = cmudict.dict()
+    except Exception:
+        return False
+    w = str(word or "").strip().lower()
+    if not w:
+        return False
+    return bool(_CMU.get(w) or _CMU.get(w.upper()))
+
+
+def _looks_english_line(line: str) -> bool:
+    """纯拉丁行像不像英文句子（而不是罗马音/拼音）。"""
+    words = re.findall(r"[A-Za-z][A-Za-z'\-]*", line or "")
+    if len(words) < 2:
+        return False
+    known = [w for w in words if _en_known(w)]
+    return (len(known) >= 0.6 * len(words)
+            and any(len(w) >= 4 for w in known))
+
+
+def _latin_units(run: str, line_lang: str) -> list[tuple[str, str]]:
+    """一串拉丁字母 → [(音节文本, G2P 语言), ...]。"""
     if "-" in run:
         parts = [p for p in run.split("-") if p]
         if len(parts) > 1:
-            out: list[str] = []
+            out: list[tuple[str, str]] = []
             for p in parts:
                 out.extend(_latin_units(p, line_lang))
             return out
     if line_lang == "en":
-        return [run]
+        return [(run, "en")]
     if line_lang == "zh":
         parts = _split_pinyin(run)
-        return parts or [run]
+        return [(p, "zh") for p in parts] if parts else [(run, "zh")]
     if line_lang == "ja":
-        return _split_romaji(run) or [run]
+        if len(run) >= 4 and _en_dict_morae(run) is not None:
+            return [(run, "en")]
+        parts = _split_romaji(run)
+        return [(p, "auto") for p in parts] if parts else [(run, "auto")]
     # auto：纯拉丁行
-    # 1) 英文词（词典收录，长度 >= 4）按整词
+    # 1) 英文词（词典收录，长度 >= 4）按整词、按英文读
     if len(run) >= 4 and _en_dict_morae(run) is not None:
-        return [run]
+        return [(run, "en")]
     # 2) 罗马音（术力口歌词常见）
     parts = _split_romaji(run)
     if parts:
-        return parts
+        return [(p, "auto") for p in parts]
     # 3) 拼音连写
     parts = _split_pinyin(run)
     if parts:
-        return parts
-    return [run]
+        return [(p, "zh") for p in parts]
+    return [(run, "en")]
+
+
+_KKS = None
+
+# pykakasi 在歌词里常见的误读（按整词精确命中才替换）
+_JA_HIRA_OVERRIDE = {
+    "君": "きみ",          # pykakasi 默认给 くん（敬称）
+}
+
+
+def _kks():
+    """惰性建 pykakasi 实例（和 g2p 里那个互不影响，仅文本模式用）。"""
+    global _KKS
+    if _KKS is None:
+        try:
+            import pykakasi
+            try:
+                _KKS = pykakasi.kakasi()
+            except AttributeError:          # 极旧版本
+                _KKS = pykakasi()
+        except Exception:
+            return None
+    return _KKS
+
+
+def _ja_morae(text: str):
+    """日文假名/汉字混合（词级）→ Mora；失败返回 []。"""
+    try:
+        return _ja_parse_morae(_to_hiragana(text))
+    except Exception:
+        return []
+
+
+def _refresh_unit_morae(unit: TextUnit, lang: str = "ja") -> None:
+    if lang == "ja":
+        m = _ja_morae(unit.text)
+        if not m:
+            try:
+                m = text_to_morae(unit.text, "ja")
+            except Exception:
+                m = []
+    else:
+        try:
+            m = text_to_morae(unit.text, lang)
+        except Exception:
+            m = []
+    if m:
+        unit.morae = m
+        unit.weight = max(float(unit.weight), float(len(m)))
+
+
+def _kana_units(text: str) -> list[TextUnit]:
+    """一段纯假名 → 一拍一个 TextUnit（拗音合并，长音延到前一个）。"""
+    out: list[TextUnit] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch in _EXT_CHARS:
+            if out:
+                out[-1].text += ch
+            i += 1
+            continue
+        nxt = text[i + 1] if i + 1 < n else ""
+        if nxt and nxt in _SMALL_KANA and ch not in _SMALL_KANA:
+            tok = text[i:i + 2]
+            i += 2
+        else:
+            tok = ch
+            i += 1
+        out.append(TextUnit(text=tok))
+    for u in out:
+        _refresh_unit_morae(u, "ja")
+    return out
+
+
+def _ja_units(line: str) -> list[TextUnit]:
+    """日文行（含假名/汉字）→ TextUnit（pykakasi 词级读音）。"""
+    kks = _kks()
+    if kks is None:
+        return []
+    try:
+        items = kks.convert(line)
+    except Exception:
+        return []
+    units: list[TextUnit] = []
+    for it in items:
+        orig = str(it.get("orig") or "").strip()
+        hira = str(it.get("hira") or orig).strip()
+        if not orig:
+            continue
+        hira = _JA_HIRA_OVERRIDE.get(orig, hira)
+        # 纯标点/符号：停顿或长音
+        if all(c.isspace() or c in _PAUSE_CHARS or c in _EXT_CHARS or not c.isalnum()
+               for c in orig):
+            for c in orig:
+                if c in _PAUSE_CHARS:
+                    if units:
+                        units[-1].pause_after += _PAUSE_CHARS[c]
+                elif c in _EXT_CHARS:
+                    if units:
+                        units[-1].text += c
+                        _refresh_unit_morae(units[-1], "ja")
+            continue
+        # 纯假名：按拍拆
+        if all(_is_hiragana(c) or _is_katakana(c) or c in _EXT_CHARS for c in orig):
+            for u in _kana_units(orig):
+                units.append(u)
+            continue
+        # 含汉字（或汉字+假名/拉丁）：用词级读音
+        morae = _ja_morae(hira)
+        if not morae:
+            try:
+                morae = text_to_morae(orig, "ja")
+            except Exception:
+                morae = []
+        chars = list(orig)
+        if len(chars) == 1:
+            units.append(TextUnit(text=orig, weight=max(1, len(morae)) if morae else 1.0,
+                                  morae=morae or None))
+        elif (len(chars) == len(morae)
+              and all(_is_han(c) or _is_hiragana(c) or _is_katakana(c)
+                      or c in _EXT_CHARS for c in chars)):
+            for c, m in zip(chars, morae):
+                units.append(TextUnit(text=c, weight=1.0, morae=[m]))
+        else:
+            units.append(TextUnit(text=orig, weight=max(1, len(morae)) if morae else 1.0,
+                                  morae=morae or None))
+    return units
 
 
 def _line_lang(line: str, language: str) -> str:
     """这一行该按什么语言切 / 读。"""
-    if language in ("zh", "ja", "en"):
-        return language
     has_kana = any(_is_hiragana(c) or _is_katakana(c) for c in line)
     has_han = any(_is_han(c) for c in line)
+    if language == "zh":
+        return "zh"
+    if language == "en":
+        return "en"
+    if language == "ja":
+        # 明确 ja，但整行没有假名/汉字、看起来是英文句子 → 按英文读（别把 you 拆成 yo+u）
+        if not has_kana and not has_han and re.search(r"[A-Za-z]", line) \
+                and _looks_english_line(line):
+            return "en"
+        return "ja"
     if has_kana:
         return "ja"
     if has_han:
         return "zh"
+    if re.search(r"[A-Za-z]", line) and _looks_english_line(line):
+        return "en"
     return "auto"
 
 
 def split_units(line: str, language: str = "auto") -> list[TextUnit]:
     """一行歌词 → TextUnit 列表（音节级）。"""
     lang = _line_lang(line, language)
+    has_kana = any(_is_hiragana(c) or _is_katakana(c) for c in line)
+    has_han = any(_is_han(c) for c in line)
+    # 日文行（有假名，或明确 ja 且含汉字）走词级读音
+    if language != "zh" and (has_kana or (lang == "ja" and has_han)):
+        ju = _ja_units(line)
+        if ju:
+            return ju
+
     units: list[TextUnit] = []
     n = len(line)
     i = 0
+
+    def _push(text: str, token_lang: str, extra_weight: float = 0.0) -> None:
+        try:
+            m = text_to_morae(text, token_lang)
+        except Exception:
+            m = []
+        w = max(1.0, float(len(m))) if m else 1.0
+        units.append(TextUnit(text=text, weight=w + extra_weight,
+                              morae=m or None))
+
     while i < n:
         ch = line[i]
         if ch.isspace():
@@ -178,14 +370,15 @@ def split_units(line: str, language: str = "auto") -> list[TextUnit]:
         if _is_hiragana(ch) or _is_katakana(ch):
             nxt = line[i + 1] if i + 1 < n else ""
             if nxt and nxt in _SMALL_KANA and ch not in _SMALL_KANA:
-                units.append(TextUnit(text=line[i:i + 2]))
+                tok = line[i:i + 2]
                 i += 2
             else:
-                units.append(TextUnit(text=ch))
+                tok = ch
                 i += 1
+            _push(tok, "ja")
             continue
         if _is_han(ch):
-            units.append(TextUnit(text=ch))
+            _push(ch, "zh")
             i += 1
             continue
         if re.match(r"[A-Za-z0-9']", ch):
@@ -199,11 +392,11 @@ def split_units(line: str, language: str = "auto") -> list[TextUnit]:
                 run = run[:-1]
                 trail += 1
             toks = _latin_units(run, lang) if run else []
-            for tok in toks:
-                units.append(TextUnit(text=tok))
-            if trail and units and toks:
-                units[-1].weight += trail
-                units[-1].text += ("-" * trail)
+            for k, (tok, tlang) in enumerate(toks):
+                extra = trail if k == len(toks) - 1 else 0.0
+                _push(tok, tlang, extra)
+                if extra and units:
+                    units[-1].text += ("-" * int(extra))
             continue
         # 其他符号（括号、引号、空白符号）：忽略
         i += 1
@@ -291,8 +484,11 @@ def _distribute(phrase: TextPhrase, start: float, end: float, out: list[Syllable
         dur = max(0.02, u.weight * per)
         if t + dur > end:
             dur = max(0.02, end - t)
-        out.append(Syllable(text=u.text, kind="normal",
-                            start=round(t, 4), end=round(t + dur, 4), note=0))
+        sy = Syllable(text=u.text, kind="normal",
+                      start=round(t, 4), end=round(t + dur, 4), note=0)
+        if u.morae:
+            sy.morae = list(u.morae)
+        out.append(sy)
         t += dur + u.pause_after * per
 
 

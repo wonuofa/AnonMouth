@@ -1347,9 +1347,12 @@ def prepare_timeline(spec, anchor, language, log=lambda s: None):
         if sy.kind == "breath":
             phrased.append(PhrasedSyllable(sy, []))
         else:
-            # 文本模式给每个音节标了读法语言（日文行里的汉字要按日文读，不能当中文）
-            phrased.append(PhrasedSyllable(
-                sy, text_to_morae(sy.text, getattr(sy, "lang", None) or language)))
+            # 文本模式给每个音节标了读法语言和预计算 morae（日文词级读音、
+            # 英文多音节词），有就直接用，没有才现算
+            _m = getattr(sy, "morae", None)
+            if not _m:
+                _m = text_to_morae(sy.text, getattr(sy, "lang", None) or language)
+            phrased.append(PhrasedSyllable(sy, _m))
 
     # ---- 发力闭眼：按（校准后的）音高序列算闭眼区间 ----
     fb = cfg["character"].setdefault("force_blink", {})
