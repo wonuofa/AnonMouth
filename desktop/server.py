@@ -118,6 +118,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path in ("/", "/index.html"):
                 self._send_file(WEB / "index.html", cache=False)
+            elif path in ("/favicon.ico", "/favicon.png", "/icon.png"):
+                self._send_file(WEB / ("icon.ico" if path.endswith(".ico") else "icon.png"),
+                                cache=True)
             elif path.startswith("/static/"):
                 rel = path[len("/static/"):].replace("\\", "/")
                 target = (WEB / rel).resolve()

@@ -198,6 +198,7 @@ function renderAssets() {
   if (mir) mir.setAttribute('aria-checked', String(!!S.adv.mouth_mirror));
   renderTextRow();
   syncCanvasButtons();
+  syncMouthExportBtn();
 }
 
 const CANVAS_PRESETS = {
@@ -230,6 +231,23 @@ function setCanvasPreset(kind) {
   scheduleApply(true);
   log(kind === 'auto' ? '画幅：跟随立绘'
     : (kind === 'portrait' ? '画幅：竖屏 1080×1920' : '画幅：横屏 1920×1080'));
+}
+
+/* 只导出嘴：只有真的有口型素材（贴嘴模式的 a/i/u/e/o 小图）时按钮才可用 */
+function syncMouthExportBtn() {
+  const btn = $('#mouth-export');
+  if (!btn) return;
+  const meta = S.meta || null;
+  const mode = (meta && meta.mode) || S.spec.mode || 'overlay';
+  const n = (meta && meta.shapes) ? meta.shapes.length : 0;
+  const ok = !!(meta && mode !== 'swap' && n > 0);
+  btn.disabled = !ok;
+  let why;
+  if (ok) why = '只导出嘴巴这一层的动画（透明底 / 绿幕），给 AE / 剪映 / PR 合成';
+  else if (mode === 'swap') why = '当前是整图切换：嘴和身体在同一张图里，导出不了单独的嘴；先切回「① 贴嘴模式」';
+  else if (!S.spec.character) why = '需要立绘 + 口型素材才能启用「只导出嘴」';
+  else why = '还没有口型素材：先导入贴嘴模式的口型小图（a/i/u/e/o/闭嘴）才能启用「只导出嘴」';
+  btn.title = why;
 }
 
 function renderTextRow() {
@@ -684,6 +702,7 @@ async function prepare() {
     }
     $('#modbar').innerHTML = '';
     drawStrip();
+    syncMouthExportBtn();
     return;
   }
   S.meta = m;
@@ -738,6 +757,7 @@ async function prepare() {
   updateAssetSummary();
   renderTextRow();
   syncCanvasButtons();
+  syncMouthExportBtn();
   refreshSuggestions();
   if ((m.warnings || []).length) {
     m.warnings.forEach((w) => log('⚠ ' + w));
@@ -1493,7 +1513,9 @@ async function start(force = false, extra = null) {
   $('#start').disabled = true;
   $('#cancel').disabled = false;
   $('#bar').style.width = '0%';
-  log(extra && extra.mouth_only ? '开始导出嘴…' : '开始生成…');
+  log(extra && extra.mouth_only
+    ? ('开始导出嘴（' + (extra.fmt === 'mp4' ? 'MP4 绿幕底' : 'MOV 透明底') + '）…')
+    : '开始生成…');
   S.pollTimer = setInterval(pollJob, 500);
 }
 
@@ -2723,13 +2745,18 @@ function updateTrackChip(m) {
 async function openMouthExport() {
   const info = await api('mouth_export_info');
   if (!info || info.ok === false) { log('导不出：' + ((info && info.error) || '未知错误')); return; }
-  if (!info.available) { log('导不出单独的嘴：' + (info.reason || '')); return; }
+  if (!info.available) {
+    log('导不出单独的嘴：' + (info.reason || '需要口型素材'));
+    setStatus('只导出嘴未启用', 'warn');
+    return;
+  }
 
   const effects = info.effects || [];
   const checked = {};
   effects.forEach((e) => { checked[e.key] = !!e.on; });
   let crop = false;
   let codec = 'prores';
+  let fmt = 'mov';              // mov=透明底；mp4=绿幕底（H.264 不支持 alpha）
   let cropInfo = info.crop || null;
 
   const stem = (() => {
@@ -2743,15 +2770,17 @@ async function openMouthExport() {
       const w = cropInfo[2] - cropInfo[0], h = cropInfo[3] - cropInfo[1];
       n += `_${w}x${h}_x${cropInfo[0]}_y${cropInfo[1]}`;
     }
-    return n + '.mov';
+    return n + (fmt === 'mp4' ? '.mp4' : '.mov');
   };
 
   let outLine = null;
   let refreshInfo = null;
+  let fmtHint = null;
 
-  modal('导出嘴（给 AE / 剪映合成）',
-    '只导出嘴这一层，透明底，立绘和背景都不出。下面每一项是「现在会烘焙进嘴里的动画」，'
-    + '关掉它这次导出就不带——你在 AE 里自己做动作时，应该把跟随身体的都关掉。',
+  modal('只导出嘴（透明底 / 绿幕，给 AE / 剪映 / PR 合成）',
+    '只导出嘴这一层，立绘和背景都不出。只有检测到口型素材（贴嘴模式的 a/i/u/e/o 小图）才能启用。'
+    + '下面每一项是「现在会烘焙进嘴里的动画」，关掉它这次导出就不带——你在 AE 里自己做动作时，'
+    + '应该把跟随身体的都关掉。',
     (body) => {
       const list = el('div', 'mouth-fx');
       effects.forEach((e) => {
@@ -2839,6 +2868,34 @@ async function openMouthExport() {
       r3.appendChild(cbtns);
       body.appendChild(r3);
 
+      // 输出格式：MOV 保留透明通道；MP4 只能绿幕底（H.264 无 alpha）
+      const rfmt = el('div', 'srt-row');
+      rfmt.appendChild(el('span', 'k', '格式'));
+      const fbtns = el('div', 'srt-btns');
+      [['mov', 'MOV（透明底）'], ['mp4', 'MP4（绿幕底）']].forEach(([v, lab]) => {
+        const b = el('button', v === fmt ? 'on' : '', lab);
+        b.dataset.fmt = v;
+        b.onclick = () => {
+          fmt = v;
+          fbtns.querySelectorAll('button').forEach((x) => {
+            x.classList.toggle('on', x.dataset.fmt === v);
+          });
+          if (v === 'mp4') r3.style.display = 'none';
+          else r3.style.display = '';
+          if (fmtHint) {
+            fmtHint.textContent = v === 'mp4'
+              ? 'MP4（H.264）不支持透明通道：会导出纯绿幕底（#00FF00），在 AE/PR/剪映里抠掉绿色即可；要真透明请选 MOV。'
+              : 'MOV 保留透明通道（ProRes 4444 / qtrle），可直接叠在 AE / PR / 剪映上。';
+          }
+          if (outLine) outLine.textContent = '输出：' + outName();
+        };
+        fbtns.appendChild(b);
+      });
+      rfmt.appendChild(fbtns);
+      body.appendChild(rfmt);
+      fmtHint = el('div', 'hint', 'MOV 保留透明通道（ProRes 4444 / qtrle），可直接叠在 AE / PR / 剪映上。');
+      body.appendChild(fmtHint);
+
       let infoTimer = null;
       refreshInfo = () => {
         clearTimeout(infoTimer);
@@ -2867,7 +2924,7 @@ async function openMouthExport() {
     },
     async () => {
       const disable = effects.filter((e) => !checked[e.key]).map((e) => e.key);
-      await start(false, { mouth_only: true, disable, crop, codec });
+      await start(false, { mouth_only: true, disable, crop, codec, fmt });
     }, '开始导出');
 }
 

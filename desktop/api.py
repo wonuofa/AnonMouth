@@ -1532,9 +1532,16 @@ def mouth_export_info(disable=None):
     spec = STATE.get("spec") or {}
     mode = str(spec.get("mode") or "overlay")
     if mode == "swap":
-        return {"ok": True, "available": False,
+        return {"ok": True, "available": False, "has_mouth": False,
                 "reason": "当前是整图切换：嘴和身体在同一张图里，导不出单独的嘴。"
                           "需要先在素材卡切回「① 贴嘴模式」。"}
+    # 只有真的有口型素材（贴嘴模式的 a/i/u/e/o 小嘴图）才允许只导出嘴
+    mouth_dir = spec.get("mouth")
+    mouth_shapes = _mouth_shapes_in(mouth_dir) if mouth_dir else {}
+    if not mouth_dir or not mouth_shapes:
+        return {"ok": True, "available": False, "has_mouth": False,
+                "reason": "还没有口型素材：只导出嘴需要贴嘴模式的 a/i/u/e/o 小嘴图，"
+                          "先在素材卡导入口型素材（或切回「① 贴嘴模式」）。"}
     try:
         links = json.loads(adv.get("mod_links") or "[]")
         links = links if isinstance(links, list) else []
@@ -1588,7 +1595,12 @@ def mouth_export_info(disable=None):
             crop = mouth_crop_rect(cfg, BASE.get("base"), BASE.get("duration") or 0.0)
     except Exception:
         crop = None
-    return {"ok": True, "available": True, "mode": mode,
+    return {"ok": True, "available": True, "has_mouth": True,
+            "mouth_count": len(mouth_shapes), "mode": mode,
+            "formats": [
+                {"key": "mov", "label": "MOV（透明底，AE/PR 最稳）"},
+                {"key": "mp4", "label": "MP4（绿幕底，剪辑里抠像）"},
+            ],
             "fps": (BASE.get("cfg") or {}).get("fps") or 24,
             "canvas": (BASE.get("cfg") or {}).get("canvas", {}) and [
                 (BASE["cfg"]["canvas"]).get("width"),
@@ -1597,8 +1609,13 @@ def mouth_export_info(disable=None):
             "effects": fx}
 
 
-def _mouth_output(crop_rect=None, codec: str = "prores") -> str:
-    """只导出嘴时的输出路径：…_嘴.mov（裁切时把窗口尺寸写进文件名）。"""
+def _norm_mouth_fmt(fmt) -> str:
+    """只导出嘴的输出容器：mov（真透明）/ mp4（绿幕底，H.264 无 alpha）。"""
+    return "mp4" if str(fmt or "").strip().lower().lstrip(".") == "mp4" else "mov"
+
+
+def _mouth_output(crop_rect=None, codec: str = "prores", fmt: str = "mov") -> str:
+    """只导出嘴时的输出路径：…_嘴.mov / …_嘴.mp4（裁切时把窗口尺寸写进文件名）。"""
     base = Path(auto_output())
     stem = str(base.stem)
     for tail in ("_对口型",):
@@ -1609,18 +1626,22 @@ def _mouth_output(crop_rect=None, codec: str = "prores") -> str:
         w = crop_rect[2] - crop_rect[0]
         h = crop_rect[3] - crop_rect[1]
         name += f"_{w}x{h}_x{crop_rect[0]}_y{crop_rect[1]}"
-    return str(base.with_name(name + ".mov"))
+    ext = ".mp4" if _norm_mouth_fmt(fmt) == "mp4" else ".mov"
+    return str(base.with_name(name + ext))
 
 
 def start(force: bool = False, mouth_only: bool = False,
-          disable=None, crop: bool = False, codec: str = "prores"):
+          disable=None, crop: bool = False, codec: str = "prores",
+          fmt: str = "mov"):
     """后台跑完整导出（复用 gui.run_pipeline，行为与原版一致）。"""
     if JOB["running"]:
         return {"ok": False, "error": "正在渲染"}
     mouth_only = bool(mouth_only)
+    fmt = _norm_mouth_fmt(fmt)
     info = {"disable": [str(x) for x in (disable or [])],
             "mouth_only": mouth_only, "crop": bool(crop),
-            "codec": "qtrle" if str(codec) == "qtrle" else "prores"}
+            "codec": "qtrle" if str(codec) == "qtrle" else "prores",
+            "fmt": fmt}
     if mouth_only:
         _info = mouth_export_info()
         if not _info.get("available", True):
@@ -1640,7 +1661,7 @@ def start(force: bool = False, mouth_only: bool = False,
                                        b.get("duration") or 0.0)
             except Exception:
                 rect = None
-        out = _mouth_output(rect, info["codec"])
+        out = _mouth_output(rect, info["codec"], info["fmt"])
     else:
         out = auto_output()
     if not out:

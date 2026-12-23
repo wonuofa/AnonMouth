@@ -28,6 +28,9 @@ demo/_gpu_*.png
 *.jpg
 *.jpeg
 *.webp
+# 应用图标（网页 favicon / exe 图标）要进库
+!desktop/web/icon.png
+!desktop/web/icon.ico
 *.wav
 *.mp3
 *.mid

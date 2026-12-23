@@ -188,6 +188,25 @@ def main() -> int:
         check("纯嘴帧四角透明", corners == [0, 0, 0, 0], str(corners))
         nz = sum(1 for v in fr.getchannel("A").getdata() if v > 8)
         check("纯嘴帧里有嘴像素", nz > 0, f"{nz} px")
+        check("只导出嘴支持 MOV 与 MP4",
+              [f.get("key") for f in (mi.get("formats") or [])] == ["mov", "mp4"],
+              str([f.get("key") for f in (mi.get("formats") or [])]))
+        check("只导出嘴路径按格式给 .mov / .mp4",
+              api._mouth_output(None, "prores", "mov").endswith(".mov")
+              and api._mouth_output(None, "prores", "mp4").endswith(".mp4"))
+        _old_mouth = api.STATE["spec"].get("mouth")
+        _old_mode = api.STATE["spec"].get("mode")
+        api.STATE["spec"]["mouth"] = None
+        _mi_no = api.mouth_export_info()
+        check("没有口型素材时只导出嘴不可用",
+              _mi_no.get("available") is False and bool(_mi_no.get("reason")),
+              str(_mi_no.get("reason") or "")[:40])
+        api.STATE["spec"]["mouth"] = _old_mouth
+        api.STATE["spec"]["mode"] = "swap"
+        _mi_sw = api.mouth_export_info()
+        check("整图切换时只导出嘴不可用",
+              _mi_sw.get("available") is False)
+        api.STATE["spec"]["mode"] = _old_mode
 
         # ⑥ 整图切换（如果有完整一组）
         from gui import detect_flex_groups

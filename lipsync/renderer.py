@@ -1604,11 +1604,15 @@ def render(
     # -shortest 会在音频结束时提前退出（写帧直接 Broken pipe），并吃掉结尾留白。
     cmd += [str(output_path)]
 
-    # mp4 不支持透明：缺背景时压到黑底；mov/webm 保留透明
+    # mp4 不支持透明：只导出嘴时压纯绿幕底（剪辑里一键抠掉）；普通成片缺背景时压黑底；
+    # mov / webm 保留透明通道
     flatten_bg = None
-    if (ext == ".mp4" and not cfg["canvas"].get("background")
-            and not cfg["canvas"].get("background_path")):
-        flatten_bg = (0, 0, 0, 255)
+    if ext == ".mp4":
+        if mouth_only:
+            flatten_bg = (0, 255, 0, 255)     # #00FF00 绿幕：H.264 yuv420p 没有 alpha
+        elif (not cfg["canvas"].get("background")
+              and not cfg["canvas"].get("background_path")):
+            flatten_bg = (0, 0, 0, 255)
 
     proc = subprocess.Popen(
         cmd, stdin=subprocess.PIPE,
@@ -1620,7 +1624,7 @@ def render(
         for i in range(total_frames):
             t = i / fps
             fr = _compose(t)
-            if flatten_bg and not mouth_only:
+            if flatten_bg:
                 base = Image.new("RGBA", fr.size, flatten_bg)
                 base.alpha_composite(fr)
                 fr = base

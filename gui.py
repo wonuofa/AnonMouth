@@ -1437,7 +1437,10 @@ def _run_pipeline_inner(spec, anchor, language, output, msg_q,
         labels = {k: v for k, v in MOUTH_EXPORT_EFFECTS}
         log("导出设置：关闭了 " + "、".join(labels.get(d, d) for d in disable))
     if export.get("mouth_only"):
-        log("导出模式：只导出嘴（透明），不含立绘与背景")
+        if str(export.get("fmt") or "mov") == "mp4":
+            log("导出模式：只导出嘴（MP4 不支持透明通道，改用纯绿幕底 #00FF00，剪辑里抠绿即可）")
+        else:
+            log("导出模式：只导出嘴（透明底），不含立绘与背景")
     if export.get("codec"):
         cfg.setdefault("video", {})["mov_codec"] = export["codec"]
 

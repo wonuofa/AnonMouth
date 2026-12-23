@@ -28,6 +28,7 @@ def main() -> int:
         "--onefile",
         "--console" if console else "--windowed",
         "--name", "自动配口型_粘土版",
+        "--icon", str(ROOT / "desktop" / "web" / "icon.ico"),
         # 前端静态文件：server.py 用 Path(__file__).parent/"web" 找它们
         "--add-data", f"{ROOT / 'desktop' / 'web'};desktop/web",
         "--add-data", f"{ROOT / 'README.md'};.",
