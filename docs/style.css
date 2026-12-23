@@ -124,6 +124,19 @@ h1 { margin: 0 0 4px; font-size: 34px; line-height: 1.15; letter-spacing: -.02em
 }
 .demo-tip { color: var(--sub); font-size: 12.5px; }
 
+/* precision */
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.stat {
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 16px 14px; text-align: center; box-shadow: 0 4px 18px rgba(173, 62, 117, .05);
+}
+.stat b { display: block; font-size: 28px; line-height: 1.15; color: var(--accent-2); letter-spacing: -.02em; }
+.stat span { display: block; margin-top: 3px; color: var(--sub); font-size: 12.5px; }
+.compare { padding: 8px 16px; margin-bottom: 14px; }
+.compare th:first-child { width: 34%; }
+.prec-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.prec-grid .card h3 { font-size: 15px; }
+
 /* sections */
 section { margin-top: 30px; }
 h2 { font-size: 21px; margin: 0 0 12px; letter-spacing: -.01em; }
@@ -181,7 +194,8 @@ td code, p code, li code {
   color: var(--sub); font-size: 12px; line-height: 1.8;
 }
 @media (max-width: 820px) {
-  .grid, .steps { grid-template-columns: 1fr 1fr; }
+  .grid, .steps, .prec-grid { grid-template-columns: 1fr 1fr; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .demo-grid { grid-template-columns: 1fr; }
   .two-col { grid-template-columns: 1fr; }
   h1 { font-size: 29px; }
@@ -190,5 +204,5 @@ td code, p code, li code {
   .wrap { padding: 16px 13px 40px; }
   .hero { padding: 20px 18px; border-radius: 22px; gap: 16px; }
   .hero img.icon { width: 92px; height: 92px; border-radius: 22px; }
-  .grid, .steps, .doc-list { grid-template-columns: 1fr; }
+  .grid, .steps, .doc-list, .prec-grid { grid-template-columns: 1fr; }
 }

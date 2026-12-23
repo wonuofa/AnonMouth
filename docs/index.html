@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AnonMouth · 自动对口型动画工具</title>
-<meta name="description" content="AnonMouth：给立绘 / 手书 / 解说用的自动对口型动画工具。一张立绘 + 一套口型图 + 乐谱 / 字幕 / 台词文本，直接出透明 MOV / MP4。">
+<meta name="description" content="AnonMouth：给立绘 / 手书 / 解说用的高精细度、参数全开的自动对口型动画工具。10 组参数面板、68 项可调参数、逐音符覆盖；一张立绘 + 一套口型图 + 乐谱 / 字幕 / 台词文本，直接出透明 MOV / MP4。">
 <link rel="icon" type="image/png" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
-<link rel="stylesheet" href="style.css?v=20261223c">
+<link rel="stylesheet" href="style.css?v=20261223e">
 </head>
 <body>
 <div class="wrap">
@@ -16,13 +16,15 @@
     <img class="icon" src="icon.png" alt="AnonMouth 图标（千早爱音）">
     <div class="hero-main">
       <h1>AnonMouth</h1>
-      <p class="tagline">给立绘 / 手书 / 解说用的<b>自动对口型动画工具</b>。<br>
-      一张立绘 + 一套口型图 + 乐谱（或字幕 / 台词文本），直接出对口型动画与透明素材。</p>
+      <p class="tagline">给立绘 / 手书 / 解说用的<b>高精细度、参数全开的自动对口型动画工具</b>。<br>
+      一张立绘 + 一套口型图 + 乐谱（或字幕 / 台词文本）出对口型动画；不用建模、不用逐帧 K 嘴，但口型时序、每一层动画、每一条工程参数映射都能单独调。</p>
       <div class="pills">
         <span class="pill">v3.13 · 2026-12-23</span>
+        <span class="pill">10 组参数面板</span>
+        <span class="pill">68 项可调参数</span>
+        <span class="pill">逐音符微调</span>
         <span class="pill">Windows 10 / 11 64 位</span>
-        <span class="pill">免装 Python</span>
-        <span class="pill">离线 · 本地运行</span>
+        <span class="pill">免装 Python · 离线</span>
       </div>
       <div class="actions">
         <a class="btn primary" id="mirror-link" href="https://pan.baidu.com/s/1yJi7uid-VbEoSc4kkX8V1Q?pwd=krsk" target="_blank" rel="noopener">百度网盘下载（提取码 krsk）</a>
@@ -49,16 +51,45 @@
     <div class="demo-meta" id="demo-meta"></div>
   </section>
 
+  <section id="precision">
+    <h2>精细，才是和「一键口型」的区别</h2>
+    <p class="sub">默认预设能一键出片；想抠细节时，从口型切分、逐音符覆盖到动画曲线和成片参数，每一层都摊开给你调。</p>
+    <div class="stats">
+      <div class="stat"><b>10</b><span>组参数面板</span></div>
+      <div class="stat"><b>68</b><span>项可调参数</span></div>
+      <div class="stat"><b>8</b><span>类动画层独立开关</span></div>
+      <div class="stat"><b>6</b><span>种乐谱 / MIDI 格式</span></div>
+    </div>
+    <div class="panel compare">
+      <table>
+        <tr><th>常见「一键对口型」</th><th>AnonMouth 的做法</th></tr>
+        <tr><td>口型切换只有一个整体速度 / 强度</td><td>口型时序拆成 7 项：声母短帧、滑音短帧、韵尾收口、间隙闭口阈值、最短片段、整体偏移、速度倍率</td></tr>
+        <tr><td>生成完只能整体接受或重来</td><td>钢琴卷帘 / 文本音节带逐音符改口型与眼睛，覆盖表随工程保存</td></tr>
+        <tr><td>动画是固定模板</td><td>呼吸、弹跳、陀螺转、双关键帧、音频响应、参数映射、眨眼、发力闭眼各自独立，带幅度 / 频率 / 周期 / 时延 / 缓动</td></tr>
+        <tr><td>乐谱只用来卡时间</td><td>力度 / 张力 / 气声 / 响度 / 口型开合 / 音高曲线，可按条映射到嘴大小、嘴高、弹跳、缩放、呼吸、旋转</td></tr>
+        <tr><td>输出只有一个按钮</td><td>帧率、画幅、缩放、偏移、结尾留白、背景、质量都能调；只导嘴还能逐项关掉 9 类烘焙动画</td></tr>
+      </table>
+    </div>
+    <div class="prec-grid">
+      <div class="card"><h3>口型时序 · 7 项参数</h3><p>声母短帧 / 滑音短帧 / 韵尾收口 / 间隙闭口阈值 / 最短口型片段 / 整体偏移 / 速度倍率。同元音变体另有长音阈值、切换位置、独立开关。</p></div>
+      <div class="card"><h3>逐音符覆盖</h3><p>钢琴卷帘里点任意音符改口型或眼睛；文本模式有句条 + 音节带。每个覆盖都保留，可撤销重做、存进 <code>.wtf</code> 工程。</p></div>
+      <div class="card"><h3>8 类动画层 · 每层都有细参数</h3><p>呼吸 4 项、说话弹跳 10 项、陀螺转周期、双关键帧缓动/周期/幅度、音频响应增益/平滑、眨眼 4 项、发力闭眼 10 项……不想要哪层直接关掉。</p></div>
+      <div class="card"><h3>工程参数 → 动画映射</h3><p>把响度 / 力度 / 张力 / 气声 / 口型开合 / 音高按条映射到嘴大小、嘴高、弹跳、缩放、呼吸、旋转；每条独立增益，另有平滑与音高基准/跨度。</p></div>
+      <div class="card"><h3>口型素材细节</h3><p>逐口型大小、闭眼立绘、第二套同元音变体（a2/E2…）；嘴的位置、缩放、旋转、镜像都能在预览里直接拖，自动记住。</p></div>
+      <div class="card"><h3>输出每一帧可控</h3><p>帧率、立绘缩放、水平/垂直偏移、画幅宽高、结尾留白、背景色/图/适配、渲染质量；只导嘴支持 MOV 透明或 MP4 绿幕，可裁到嘴部。</p></div>
+    </div>
+  </section>
+
   <section>
     <h2>它能做什么</h2>
-    <p class="sub">不用建模、不用逐帧 K 嘴；素材门槛就是一张立绘 + 6 张小嘴图（或每个口型一张整图）。</p>
+    <p class="sub">素材门槛就是一张立绘 + 6 张小嘴图（或每个口型一张整图），但控制和可调空间比「一键生成」多得多。</p>
     <div class="grid">
-      <div class="card"><span class="emoji">🎤</span><h3>读乐谱时间，逐字对</h3><p>直接读 SVP / VPR / VSQX / UST / USTX / MIDI 的音符与歌词；多轨工程可选轨，读出力度 / 张力等参数驱动动画。</p></div>
+      <div class="card"><span class="emoji">🎤</span><h3>读乐谱，还读出表情参数</h3><p>直接读 SVP / VPR / VSQX / UST / USTX / MIDI 的音符与歌词；多轨可选轨，力度 / 张力 / 气声 / 音高可驱动动画。</p></div>
       <div class="card"><span class="emoji">📝</span><h3>没有乐谱也能做</h3><p>粘贴台词文本直接对口型：自动按句末标点断句；支持中文、日文（假名/汉字词级读音）、英文单词、罗马音；有音频按声音包络对齐。</p></div>
-      <div class="card"><span class="emoji">🎚️</span><h3>时间轴可微调</h3><p>钢琴卷帘点音符改口型/眼睛；文本模式有句条 + 音节带；支持音符级覆盖、撤销重做与 .wtf 工程保存。</p></div>
-      <div class="card"><span class="emoji">🎬</span><h3>动画是可开关的层</h3><p>呼吸、说话弹跳、陀螺转、双关键帧、音频响应、参数映射、眨眼、发力闭眼；内置「解说 / 手书（说话感）」预设。</p></div>
-      <div class="card"><span class="emoji">👄</span><h3>只导出嘴（透明 / 绿幕）</h3><p>只有有口型素材时才能启用；可逐项关掉本工具的动画、裁到嘴部；MOV 真透明，MP4 绿幕底，丢进 AE / PR / 剪映合成。</p></div>
-      <div class="card"><span class="emoji">💬</span><h3>导出 SRT 字幕</h3><p>按工程原文导出（罗马音原样，不翻译），按句或逐音节，多轨可选轨道并实时预览，时间与成片同一套校准。</p></div>
+      <div class="card"><span class="emoji">🎚️</span><h3>时间轴逐音符微调</h3><p>钢琴卷帘点音符改口型/眼睛；文本模式有句条 + 音节带；支持音符级覆盖、撤销重做与 .wtf 工程保存。</p></div>
+      <div class="card"><span class="emoji">🎬</span><h3>动画是可拆可调的层</h3><p>8 类动画层独立开关；呼吸、弹跳、陀螺转、双关键帧、音频响应、参数映射、眨眼、发力闭眼都有细参数；内置「解说 / 手书（说话感）」等预设。</p></div>
+      <div class="card"><span class="emoji">👄</span><h3>只导出嘴（透明 / 绿幕）</h3><p>只有有口型素材时才能启用；9 项会烘焙进嘴的动画可逐项关闭；可裁到嘴部；MOV 真透明，MP4 绿幕底，丢进 AE / PR / 剪映合成。</p></div>
+      <div class="card"><span class="emoji">💬</span><h3>导出 SRT 字幕</h3><p>按工程原文导出（罗马音原样，不翻译），按句或逐音节，多轨可选轨道并实时预览，停顿阈值与音节空格可调。</p></div>
     </div>
   </section>
 
@@ -128,7 +159,7 @@
   </div>
 
 </div>
-<script src="config.js?v=20261223c"></script>
-<script src="site.js?v=20261223c"></script>
+<script src="config.js?v=20261223e"></script>
+<script src="site.js?v=20261223e"></script>
 </body>
 </html>
