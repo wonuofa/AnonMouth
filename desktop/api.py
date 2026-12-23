@@ -2299,7 +2299,7 @@ def boot():
         "output": auto_output(),
         "mod_links": json.loads(STATE["advanced"].get("mod_links") or "[]"),
         "custom_shapes": STATE["spec"].get("custom_shapes") or {},
-        "title": "自动对口型 · 粘土版",
+        "title": "AnonMouth",
     }
 
 

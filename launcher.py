@@ -17,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-APP_NAME = "自动配口型 · 粘土版"
+APP_NAME = "AnonMouth"
 SERVER_EXE = "自动配口型_粘土版.exe"
 
 

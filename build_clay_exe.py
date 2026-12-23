@@ -10,6 +10,7 @@
 """
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).parent
@@ -22,9 +23,13 @@ def main() -> int:
     import imageio_ffmpeg
     ff = Path(imageio_ffmpeg.get_ffmpeg_exe())
 
+    workpath = tempfile.mkdtemp(prefix="lipsync_clay_build_")
+    distpath = tempfile.mkdtemp(prefix="lipsync_clay_dist_")
     args = [
         str(VENV_PY), "-m", "PyInstaller",
-        "--noconfirm", "--clean",
+        "--noconfirm",
+        "--workpath", workpath,
+        "--distpath", distpath,
         "--onefile",
         "--console" if console else "--windowed",
         "--name", "自动配口型_粘土版",
@@ -52,7 +57,11 @@ def main() -> int:
     if r.returncode:
         print("打包失败", r.returncode)
         return r.returncode
+    built = Path(distpath) / "自动配口型_粘土版.exe"
     out = ROOT / "dist" / "自动配口型_粘土版.exe"
+    if built.exists():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        built.replace(out)
     print("产物:", out, f"{out.stat().st_size / 1048576:.1f} MB" if out.exists() else "（没找到）")
     return 0
 

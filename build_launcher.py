@@ -8,6 +8,7 @@
 
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).parent
@@ -15,9 +16,11 @@ VENV_PY = ROOT / ".venv" / "Scripts" / "python.exe"
 
 
 def main() -> int:
+    workpath = tempfile.mkdtemp(prefix="lipsync_launcher_build_")
     args = [
         str(VENV_PY), "-m", "PyInstaller",
-        "--noconfirm", "--clean",
+        "--noconfirm",
+        "--workpath", workpath,
         "--onefile", "--windowed",
         "--name", "启动器_粘土版",
         "--icon", str(ROOT / "desktop" / "web" / "icon.ico"),
@@ -36,8 +39,6 @@ def main() -> int:
     built = ROOT / "dist" / "启动器_粘土版.exe"
     out = ROOT / "启动器_粘土版.exe"
     if built.exists():
-        if out.exists():
-            out.unlink()
         built.replace(out)
     if not out.exists():
         print("没找到产物")

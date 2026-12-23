@@ -1,4 +1,4 @@
-# 自动对口型动画生成器（Auto Lip-Sync）
+# AnonMouth
 
 > **当前版本：粘土版 v3.13（2026-12-23）** · 最新代码在 `main` 分支
 > （GitHub Release 最近发布为 v3.11；本地 `dist/` 已重打含 v3.13 的 exe，发布前需再推送/发新 Release）
