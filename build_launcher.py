@@ -1,9 +1,9 @@
-"""打包根目录的专用启动器「启动器_粘土版.exe」。
+"""打包根目录的专用启动器「AnonMouth.exe」。
 
 用法：
     .venv\\Scripts\\python.exe build_launcher.py
 产物：
-    启动器_粘土版.exe（项目根目录，双击即启动；不再需要 bat）
+    AnonMouth.exe（项目根目录，双击即启动；不再需要 bat）
 """
 
 import subprocess
@@ -22,7 +22,7 @@ def main() -> int:
         "--noconfirm",
         "--workpath", workpath,
         "--onefile", "--windowed",
-        "--name", "启动器_粘土版",
+        "--name", "AnonMouth",
         "--icon", str(ROOT / "desktop" / "web" / "icon.ico"),
         # 启动器本身只用标准库；这些重依赖不打包
         "--exclude-module", "PIL",
@@ -36,8 +36,8 @@ def main() -> int:
     if r.returncode:
         print("打包失败", r.returncode)
         return r.returncode
-    built = ROOT / "dist" / "启动器_粘土版.exe"
-    out = ROOT / "启动器_粘土版.exe"
+    built = ROOT / "dist" / "AnonMouth.exe"
+    out = ROOT / "AnonMouth.exe"
     if built.exists():
         built.replace(out)
     if not out.exists():

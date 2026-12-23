@@ -1,4 +1,4 @@
-"""自动配口型 · 粘土版 启动器（双击这个 exe，不再用 bat）。
+"""AnonMouth 启动器（双击 AnonMouth.exe，不再用 bat）。
 
 行为：
 - 项目目录里有 `.venv` → 用 `pythonw.exe -m desktop.server` 启动（无黑框控制台）；

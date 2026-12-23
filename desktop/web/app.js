@@ -54,13 +54,13 @@ function backendGone() {
   BACKEND_DEAD = true;
   const st = document.querySelector('#status');
   if (st) {
-    st.textContent = '后台已断开：请重开「启动器_粘土版.exe」';
+    st.textContent = '后台已断开：请重开「AnonMouth.exe」';
     st.className = 'status-pill bad';
   }
   const last = document.querySelector('#log-last');
   if (last) last.textContent = '后台服务已退出（启动器窗口可能被关掉了）。渲染不会继续，请重开启动器。';
   const box = document.querySelector('#log');
-  if (box) box.textContent += '\n⚠ 后台服务已退出。请关闭本窗口，重新运行「启动器_粘土版.exe」。';
+  if (box) box.textContent += '\n⚠ 后台服务已退出。请关闭本窗口，重新运行「AnonMouth.exe」。';
   try { document.querySelectorAll('.clay-btn').forEach((b) => { b.disabled = true; }); } catch (e) { }
   try { if (S.tickTimer) { clearInterval(S.tickTimer); S.tickTimer = null; } } catch (e) { }
   try { if (S.pollTimer) { clearInterval(S.pollTimer); S.pollTimer = null; } } catch (e) { }

@@ -13,7 +13,7 @@
 >   .venv\Scripts\pip install -r requirements.txt
 >   .venv\Scripts\python.exe build_launcher.py
 >   ```
->   之后双击根目录的 **`启动器_粘土版.exe`** 即可启动（无黑框控制台；该 exe 由上面的 build_launcher.py 生成）。
+>   之后双击根目录的 **`AnonMouth.exe`** 即可启动（无黑框控制台；该 exe 由上面的 build_launcher.py 生成）。
 > - **旧版归档**：Tk 界面最后一次快照在标签 `legacy-tk-v49`（分支 `legacy-tk`），
 >   仅作回滚参考，不再维护；GitHub 上旧 Release 已标注「旧版」。
 > - **自己打包 exe**：`.venv\Scripts\python.exe build_clay_exe.py`
@@ -48,7 +48,7 @@
 
 ## 最快上手：图形界面（推荐，3 步）
 
-**第 1 步：双击 `启动器_粘土版.exe`**（或打包版 `自动配口型_粘土版.exe`），打开界面。
+**第 1 步：双击 `AnonMouth.exe`**（或打包版 `自动配口型_粘土版.exe`），打开界面。
 
 **第 2 步：把素材按固定名字放进同一个文件夹。** 支持两种素材组织方式，自动识别：
 
@@ -343,7 +343,7 @@ rem MIDI 不带歌词 → 用歌词文件
 
 ```
 自动配口型/
-├─ 启动器_粘土版.exe    # 【推荐】双击启动（无黑框；由 build_launcher.py 生成）
+├─ AnonMouth.exe    # 【推荐】双击启动（无黑框；由 build_launcher.py 生成）
 ├─ gui.py               # 图形界面主程序（选文件/拖放 → 开始生成）
 ├─ lipsync/
 │  ├─ cli.py            # 命令行入口（串联全流程）
@@ -373,7 +373,7 @@ rem MIDI 不带歌词 → 用歌词文件
 桌面端换成了「Python 引擎 + 浏览器壳」：解析/时间轴/渲染/编码仍是原来那套 Python，
 界面改成粘土拟态的网页，用 Edge 的 `--app` 无地址栏窗口打开，像原生桌面窗口。
 
-- 启动：双击根目录 `启动器_粘土版.exe`（源码模式，自动找 `.venv`；打包版用 `dist/自动配口型_粘土版.exe`）。
+- 启动：双击根目录 `AnonMouth.exe`（源码模式，自动找 `.venv`；打包版用 `dist/自动配口型_粘土版.exe`）。
   旧版 Tk 界面只保留在 `legacy-tk` 分支/tag `legacy-tk-v49`，不再提供 bat 入口。
 - 前端源码：`desktop/web/`（无构建步骤，改完刷新即可）
 - 后端接口：`desktop/api.py`、`desktop/schema.py`、`desktop/server.py`
