@@ -2,109 +2,115 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>自动配口型 · 网页版验证</title>
-<style>
-  :root{
-    --bg:#f4f5f7; --card:#fff; --line:#e3e6ea; --text:#23262a; --sub:#6b727a;
-    --accent:#3b82f6; --accent-2:#2563eb; --ok:#16a34a; --warn:#d97706; --err:#dc2626;
-  }
-  @media (prefers-color-scheme: dark){
-    :root{ --bg:#16181b; --card:#1f2226; --line:#2e3338; --text:#e8ebef; --sub:#98a2ad; }
-  }
-  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  body{
-    margin:0; background:var(--bg); color:var(--text);
-    font:15px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
-    padding:16px; padding-bottom:calc(16px + env(safe-area-inset-bottom));
-  }
-  .wrap{ max-width:760px; margin:0 auto; }
-  h1{ font-size:18px; margin:0 0 4px; }
-  .sub{ color:var(--sub); font-size:13px; margin-bottom:16px; }
-  .card{
-    background:var(--card); border:1px solid var(--line); border-radius:12px;
-    padding:14px; margin-bottom:12px;
-  }
-  .row{ display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
-  .row:last-child{ margin-bottom:0; }
-  label.file{
-    flex:1 1 220px; min-height:44px; display:flex; align-items:center; gap:8px;
-    padding:10px 12px; border:1px dashed var(--line); border-radius:10px;
-    cursor:pointer; font-size:14px; color:var(--sub);
-  }
-  label.file.filled{ border-style:solid; border-color:var(--accent); color:var(--text); }
-  label.file input{ display:none; }
-  .thumb{ width:36px; height:36px; border-radius:6px; object-fit:cover; background:#0001; }
-  input[type=number], select{
-    min-height:40px; padding:6px 10px; border:1px solid var(--line); border-radius:8px;
-    background:var(--card); color:var(--text); font-size:14px;
-  }
-  input[type=number]{ width:80px; }
-  button{
-    min-height:46px; padding:0 18px; border:0; border-radius:10px; font-size:15px;
-    font-weight:600; color:#fff; background:var(--accent); cursor:pointer;
-  }
-  button:active{ background:var(--accent-2); }
-  button:disabled{ opacity:.5; cursor:default; }
-  button.ghost{ background:transparent; color:var(--accent); border:1px solid var(--accent); }
-  #log{
-    font:12px/1.6 ui-monospace,Consolas,monospace; white-space:pre-wrap;
-    background:#00000008; border-radius:8px; padding:10px; min-height:80px; max-height:240px;
-    overflow:auto; color:var(--sub);
-  }
-  .k{ color:var(--accent); }
-  .ok{ color:var(--ok); font-weight:600; }
-  .err{ color:var(--err); font-weight:600; }
-  .warn{ color:var(--warn); }
-  video{ width:100%; border-radius:10px; background:#000; display:none; }
-  .hint{ font-size:12px; color:var(--sub); margin-top:6px; }
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AnonMouth · 自动对口型动画工具</title>
+<meta name="description" content="AnonMouth：给立绘 / 手书 / 解说用的自动对口型动画工具。一张立绘 + 一套口型图 + 乐谱 / 字幕 / 台词文本，直接出透明 MOV / MP4。">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="wrap">
-  <h1>自动配口型 · 网页版验证</h1>
-  <div class="sub">这一步只测一件事：浏览器能不能把画面编码成绿幕 MP4（手机 / 电脑都能跑）。</div>
 
-  <div class="card">
-    <div class="row">
-      <label class="file" id="lblChar">
-        <input type="file" id="fileChar" accept="image/*">
-        <span>选择人物立绘（任意图片，可先不选）</span>
-      </label>
-      <label class="file" id="lblMouth">
-        <input type="file" id="fileMouth" accept="image/*">
-        <span>选择一张嘴图（可选）</span>
-      </label>
+  <header class="hero">
+    <img class="icon" src="icon.png" alt="AnonMouth 图标（千早爱音）">
+    <div class="hero-main">
+      <h1>AnonMouth</h1>
+      <p class="tagline">给立绘 / 手书 / 解说用的<b>自动对口型动画工具</b>。<br>
+      一张立绘 + 一套口型图 + 乐谱（或字幕 / 台词文本），直接出对口型动画与透明素材。</p>
+      <div class="pills">
+        <span class="pill">v3.13 · 2026-12-23</span>
+        <span class="pill">Windows 10 / 11 64 位</span>
+        <span class="pill">免装 Python</span>
+        <span class="pill">离线 · 本地运行</span>
+      </div>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/wonuofa/AnonMouth/releases/download/v3.13/AnonMouth_v3.13_win64.zip">下载 Windows 64 位包（约 64 MB）</a>
+        <a class="btn ghost" href="https://github.com/wonuofa/AnonMouth/releases">全部 Release</a>
+        <a class="btn ghost" href="https://github.com/wonuofa/AnonMouth">GitHub 源码</a>
+      </div>
+      <div class="note">解压后双击 <code>AnonMouth.exe</code>。设置、拖入素材与日志都落在 exe 同目录，请放在可写文件夹，别放 Program Files。</div>
     </div>
-    <div class="row">
-      <label>分辨率
-        <select id="size">
-          <option value="720x1280">720×1280（竖屏）</option>
-          <option value="1080x1920" selected>1080×1920（竖屏）</option>
-          <option value="1280x720">1280×720（横屏）</option>
-          <option value="1920x1080">1920×1080（横屏）</option>
-        </select>
-      </label>
-      <label>时长 <input type="number" id="dur" value="3" min="1" max="30"> 秒</label>
-      <label>帧率 <input type="number" id="fps" value="30" min="12" max="60"></label>
+  </header>
+
+  <section>
+    <h2>它能做什么</h2>
+    <p class="sub">不用建模、不用逐帧 K 嘴；素材门槛就是一张立绘 + 6 张小嘴图（或每个口型一张整图）。</p>
+    <div class="grid">
+      <div class="card"><span class="emoji">🎤</span><h3>读乐谱时间，逐字对</h3><p>直接读 SVP / VPR / VSQX / UST / USTX / MIDI 的音符与歌词；多轨工程可选轨，读出力度 / 张力等参数驱动动画。</p></div>
+      <div class="card"><span class="emoji">📝</span><h3>没有乐谱也能做</h3><p>粘贴台词文本直接对口型：自动按句末标点断句；支持中文、日文（假名/汉字词级读音）、英文单词、罗马音；有音频按声音包络对齐。</p></div>
+      <div class="card"><span class="emoji">🎚️</span><h3>时间轴可微调</h3><p>钢琴卷帘点音符改口型/眼睛；文本模式有句条 + 音节带；支持音符级覆盖、撤销重做与 .wtf 工程保存。</p></div>
+      <div class="card"><span class="emoji">🎬</span><h3>动画是可开关的层</h3><p>呼吸、说话弹跳、陀螺转、双关键帧、音频响应、参数映射、眨眼、发力闭眼；内置「解说 / 手书（说话感）」预设。</p></div>
+      <div class="card"><span class="emoji">👄</span><h3>只导出嘴（透明 / 绿幕）</h3><p>只有有口型素材时才能启用；可逐项关掉本工具的动画、裁到嘴部；MOV 真透明，MP4 绿幕底，丢进 AE / PR / 剪映合成。</p></div>
+      <div class="card"><span class="emoji">💬</span><h3>导出 SRT 字幕</h3><p>按工程原文导出（罗马音原样，不翻译），按句或逐音节，多轨可选轨道并实时预览，时间与成片同一套校准。</p></div>
     </div>
-    <div class="row">
-      <button id="btnRun">开始编码测试</button>
-      <button class="ghost" id="btnDown" disabled>下载 MP4</button>
+  </section>
+
+  <section>
+    <h2>三步开始</h2>
+    <div class="steps">
+      <div class="step"><h3>双击 AnonMouth.exe</h3><p>打开无地址栏应用窗口；无需安装 Python，也不需要联网。</p></div>
+      <div class="step"><h3>选择项目文件夹</h3><p>立绘 + 口型 / 收藏在同一个文件夹，软件自动识别；也可以直接拖文件进窗口。</p></div>
+      <div class="step"><h3>点「③ 开始生成」</h3><p>完成后播放成片或打开输出文件夹；要透明底就在「渲染高级区」选透明 MOV。</p></div>
     </div>
-    <div class="hint">输出为纯绿背景（#00FF00），方便在剪映里一键抠像。</div>
+  </section>
+
+  <section>
+    <h2>素材与时间来源</h2>
+    <div class="two-col">
+      <div class="panel">
+        <h3>贴嘴模式（最省素材）</h3>
+<pre>我的项目/
+├─ teto无嘴睁眼.png
+├─ teto无嘴闭眼.png       （可选：眨眼）
+├─ 口型/
+│  ├─ a.png  i.png  u.png  e.png  o.png
+│  └─ closed.png 或 闭嘴.png
+│  （也支持 a2/E2… 第二套变体）
+├─ 人声.wav
+└─ 歌.svp / 人声.mid</pre>
+      </div>
+      <div class="panel">
+        <h3>整图切换（每个口型一张立绘）</h3>
+<pre>我的项目/
+├─ miku睁眼闭嘴.png
+├─ miku睁眼张嘴a.png / i / u / e / o
+├─ miku闭眼张嘴a.png …   （可选：眨眼）
+├─ 人声.wav
+└─ 歌.svp</pre>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>输出格式</h2>
+    <div class="panel" style="padding:8px 16px">
+      <table>
+        <tr><th>格式</th><th>透明通道</th><th>适用</th></tr>
+        <tr><td><code>.mp4</code></td><td>不支持（缺背景压黑底）</td><td>直接发视频平台、日常出片</td></tr>
+        <tr><td>透明 MOV · RLE（qtrle）</td><td>保留 Alpha</td><td>体积小、编码快，推荐给剪映 / PR / AE 叠层</td></tr>
+        <tr><td>透明 MOV · ProRes 4444</td><td>保留 Alpha</td><td>高质量，AE / PR 最稳（体积大）</td></tr>
+        <tr><td>WebM / GIF</td><td>WebM 透明不可靠</td><td>GIF 仅预览；要透明优先 MOV</td></tr>
+        <tr><td>只导嘴 · MOV / MP4</td><td>MOV 透明底 / MP4 绿幕底 #00FF00</td><td>在 AE / PR / 剪映里合成独立嘴部动画</td></tr>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>文档</h2>
+    <div class="doc-list">
+      <a class="doc-link" href="https://github.com/wonuofa/AnonMouth/blob/main/README.md">README<span>完整功能、快速开始、仓库结构</span></a>
+      <a class="doc-link" href="https://github.com/wonuofa/AnonMouth/blob/main/docs/素材准备说明.md">素材准备说明<span>立绘 / 口型 / 乐谱 / 字幕 / 台词文本怎么准备</span></a>
+      <a class="doc-link" href="https://github.com/wonuofa/AnonMouth/blob/main/docs/功能清单_桌面端.md">功能清单与开发记录<span>逐版本改动、根因与验证数据</span></a>
+      <a class="doc-link" href="https://github.com/wonuofa/AnonMouth/releases">Release 发布页<span>最新版与旧版下载</span></a>
+    </div>
+  </section>
+
+  <div class="credit">
+    AnonMouth 是非官方同人工具；图标角色为《BanG Dream! It's MyGO!!!!!》千早爱音，与官方无关。<br>
+    本仓库不附带任何立绘 / 音频 / 乐谱素材，请使用你有权使用的素材。当前最新版本 v3.13（2026-12-23）。
   </div>
 
-  <div class="card">
-    <div id="log">准备就绪。</div>
-  </div>
-
-  <div class="card">
-    <video id="preview" controls playsinline></video>
-  </div>
 </div>
-
-<script src="vendor/mp4-muxer.js"></script>
-<script src="main.js"></script>
 </body>
 </html>
