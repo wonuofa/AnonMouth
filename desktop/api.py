@@ -1042,7 +1042,16 @@ def _heal_mouth(spec: dict) -> bool:
 def _shape_list(cfg):
     shapes = (cfg.get("mouth") or {}).get("shapes") or {}
     order = {"closed": 0, "A": 1, "I": 2, "U": 3, "E": 4, "O": 5}
-    return sorted(shapes, key=lambda k: (order.get(k, 9), k))
+    # 只有变体没有主口型（a2/E2…）时，界面上仍显示成主口型（A/E…），
+    # 点击覆盖存 A，渲染时 resolve_shape 会落到 A2 —— 别让用户看到一堆 A2/E2。
+    shown = []
+    for k in shapes:
+        base = k.rstrip("0123456789")
+        if base != k and base not in shapes:
+            k = base
+        if k not in shown:
+            shown.append(k)
+    return sorted(shown, key=lambda k: (order.get(k, 9), k))
 
 
 _IMG_CACHE: dict = {}

@@ -251,25 +251,54 @@ def load_config(config_path: str | Path) -> tuple[dict, Path]:
     return cfg, base_dir
 
 
+def _shape_or_variant(name: str, available: set[str]) -> str | None:
+    """找一个口型的实际素材名：有主口型用主口型，否则用它的同元音变体。
+
+    素材目录里有时只有 a2.png / E2.png（第二套变体），没有 a.png；
+    过去这里直接回退成 closed，整首歌嘴都不动。缺主口型时把 A2 当 A 用。
+    """
+    if not name:
+        return None
+    if name in available:
+        return name
+    cands = []
+    for key in available:
+        if not key.startswith(name):
+            continue
+        tail = key[len(name):]
+        if tail.isdigit():
+            cands.append((int(tail), key))
+    return min(cands)[1] if cands else None
+
+
 def resolve_shape(shape: str, cfg: dict) -> str:
     """把标准/扩展口型名解析为配置中实际存在素材的口型名。
 
-    顺序：直接存在 -> 用户别名 -> 扩展口型回退 -> 默认口型。
+    顺序：直接存在 -> 同元音变体（缺主口型时）-> 用户别名 -> 扩展口型回退 -> 默认口型。
     """
     mouth = cfg["mouth"]
     available = set(mouth["shapes"].keys())
     aliases = mouth.get("aliases", {})
 
-    if shape in available:
-        return shape
-    if shape in aliases and aliases[shape] in available:
-        return aliases[shape]
+    hit = _shape_or_variant(shape, available)
+    if hit:
+        return hit
+    alias = aliases.get(shape)
+    if alias:
+        hit = _shape_or_variant(alias, available)
+        if hit:
+            return hit
 
     # 别名链可能指向另一个标准口型
     fb = EXTENDED_FALLBACK.get(shape)
-    if fb and fb in available:
-        return fb
-    if fb and fb in aliases and aliases[fb] in available:
-        return aliases[fb]
+    if fb:
+        hit = _shape_or_variant(fb, available)
+        if hit:
+            return hit
+        alias = aliases.get(fb)
+        if alias:
+            hit = _shape_or_variant(alias, available)
+            if hit:
+                return hit
 
     return cfg["timing"]["default_shape"]

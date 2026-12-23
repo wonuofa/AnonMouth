@@ -207,6 +207,22 @@ def main() -> int:
         check("整图切换时只导出嘴不可用",
               _mi_sw.get("available") is False)
         api.STATE["spec"]["mode"] = _old_mode
+        # 只有第二套变体（a2/E2/...）没有主口型（a/E/...）时，也要当主口型用；
+        # 以前 resolve_shape 找不到 A/E/I/O/U 会全部回退 closed，嘴整首不动。
+        from lipsync.config import resolve_shape
+        _cfg_v = {
+            "mouth": {"shapes": {"A2": "a2.png", "E2": "e2.png", "I2": "i2.png",
+                                 "O2": "o2.png", "U2": "u2.png", "closed": "c.png"},
+                      "aliases": {}},
+            "timing": {"default_shape": "closed"},
+        }
+        check("缺主口型时同元音变体当主口型用",
+              [resolve_shape(x, _cfg_v) for x in ("A", "I", "U", "E", "O")]
+              == ["A2", "I2", "U2", "E2", "O2"],
+              str({x: resolve_shape(x, _cfg_v) for x in ("A", "I", "U", "E", "O")}))
+        check("界面口型名归一成主口型",
+              api._shape_list(_cfg_v) == ["closed", "A", "I", "U", "E", "O"],
+              str(api._shape_list(_cfg_v)))
 
         # ⑥ 整图切换（如果有完整一组）
         from gui import detect_flex_groups
