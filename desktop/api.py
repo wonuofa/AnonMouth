@@ -219,6 +219,7 @@ def pick(kind: str):
     pairs = {
         "folder": (("选择项目文件夹", ""),),
         "character": (("立绘图片", "*.png *.jpg *.jpeg *.webp *.bmp"),),
+        "image": (("图片", "*.png *.jpg *.jpeg *.webp *.bmp"),),
         "mouth": (("口型图/文件夹", "*.png *.jpg *.jpeg *.webp *.bmp"),),
         "midi": (("乐谱 / 工程文件",
                   "*.mid *.midi *.svp *.vpr *.vsqx *.vsq *.ust *.ustx"),),
@@ -290,6 +291,7 @@ def scan(folder: str):
     if not folder:
         return {"ok": False, "error": "没有选择文件夹"}
     folder = str(_P(folder))
+    STATE["spec"].pop("manual", None)   # 重新扫文件夹 = 回到自动识别，清掉旧的手动指定
     found = scan_project_folder(_P(folder))
     # 模式/口型组是这次扫描的结论，永远以新文件夹为准（否则旧的整图素材会残留）
     for k in ("mode", "full_shapes", "closed_eye_shapes"):
@@ -414,6 +416,7 @@ def apply_group(path: str):
     from gui import group_from_file
     if _is_preview_frame(path):
         return {"ok": False, "error": "这是预览画面，不是素材文件"}
+    STATE["spec"].pop("manual", None)   # 走自动识别导入 → 清掉手动指定，避免旧槽位盖回新素材
     if _is_mouth_part(path):
         # 单独拖进来一张嘴：收进固定口型目录，模式顺手切回贴嘴
         dest = _consolidate_mouth_part(path)
@@ -461,10 +464,136 @@ def _mouth_shapes_in(folder) -> dict:
         return {}
 
 
+# ---------------------------------------------------------------- 逐个手动导入
+# 自动识别（scan / apply_group / detect_mouth_folder）完全不动；手动槽位单独存在
+# spec["manual"] 里，只有打开「逐个手动导入」并确定后才生效；之后用普通按钮
+# 重新选立绘/口型/模式会自动清掉 manual，回到自动识别。
+
+_MANUAL_BASE = ("A", "I", "U", "E", "O")
+
+
+def _manual_active(spec: dict) -> bool:
+    m = spec.get("manual")
+    return bool(isinstance(m, dict) and m.get("mode") == (spec.get("mode") or "overlay")
+                and (m.get("mouths") or {}) and m.get("character"))
+
+
+def _norm_manual_key(key) -> str:
+    s = str(key or "").strip()
+    if not s:
+        return ""
+    low = s.lower()
+    if low in ("closed", "闭嘴", "闭口", "闭"):
+        return "closed"
+    m = _re.match(r"^([aiueo])(\d*)$", low)
+    if not m:
+        return ""
+    num = m.group(2)
+    if num in ("", "1"):
+        return m.group(1).upper()
+    return m.group(1).upper() + num
+
+
+def _manual_draft(spec: dict, mode: str) -> dict:
+    """弹窗里某个模式的初始槽位：已有手动指定优先，否则填自动识别的结果。"""
+    manual = spec.get("manual") if isinstance(spec.get("manual"), dict) else {}
+    if manual.get("mode") == mode and manual.get("character"):
+        return {
+            "character": manual.get("character") or "",
+            "blink": manual.get("blink") or "",
+            "mouths": dict(manual.get("mouths") or {}),
+        }
+    character = spec.get("character") or ""
+    if mode == "swap":
+        if spec.get("mode") == "swap":
+            blink = (spec.get("closed_eye_shapes") or {}).get("closed") or ""
+            mouths = {}
+            for k, v in (spec.get("full_shapes") or {}).items():
+                nk = _norm_manual_key(k)
+                if nk and nk != "closed":
+                    mouths[nk] = v
+            return {"character": character, "blink": blink, "mouths": mouths}
+        return {"character": character, "blink": spec.get("blink") or "", "mouths": {}}
+    folder = spec.get("mouth")
+    mouths = _mouth_shapes_in(folder) if folder and Path(str(folder)).is_dir() else {}
+    return {"character": character, "blink": spec.get("blink") or "", "mouths": mouths}
+
+
+def manual_info():
+    """给「逐个手动导入」弹窗：当前模式 + 两种模式各自已经识别的槽位。"""
+    spec = STATE["spec"]
+    mode = spec.get("mode") if spec.get("mode") in ("overlay", "swap") else "overlay"
+    return {"ok": True, "mode": mode,
+            "drafts": {"overlay": _manual_draft(spec, "overlay"),
+                       "swap": _manual_draft(spec, "swap")}}
+
+
+def set_manual_slots(mode: str = "overlay", character: str = "",
+                     blink: str = "", mouths: dict | None = None):
+    """保存「逐个手动导入」的槽位；对应模式/立绘/口型以这里为准。"""
+    from gui import IMAGE_EXTS
+    mode = "swap" if str(mode) == "swap" else "overlay"
+
+    def _img(path, label, required=False):
+        p = str(path or "").strip()
+        if not p:
+            return ("", f"请先指定{label}") if required else ("", "")
+        q = Path(p)
+        if not q.is_file():
+            return None, f"找不到{label}：{p}"
+        if q.suffix.lower() not in IMAGE_EXTS:
+            return None, f"{label}不是图片：{q.name}"
+        return str(q), ""
+
+    ch, err = _img(character, "睁眼立绘", required=True)
+    if err:
+        return {"ok": False, "error": err}
+    bl, err = _img(blink, "闭眼立绘")
+    if err:
+        return {"ok": False, "error": err}
+    clean = {}
+    for k, v in (mouths or {}).items():
+        nk = _norm_manual_key(k)
+        if not nk or not str(v or "").strip():
+            continue
+        path, err = _img(v, f"口型 {nk}")
+        if err:
+            return {"ok": False, "error": err}
+        clean[nk] = path
+    if not any(k in clean for k in _MANUAL_BASE):
+        return {"ok": False, "error": "至少指定 a / i / u / e / o 中的一个元音口型"}
+    spec = STATE["spec"]
+    old_char = spec.get("character")
+    spec["manual"] = {"mode": mode, "character": ch,
+                      "blink": bl or "", "mouths": clean}
+    spec["character"] = ch
+    spec["mode"] = mode
+    if mode == "swap":
+        # 整图切换：睁眼立绘 = 闭嘴基础立绘；各口型 = 张嘴整图；闭眼立绘给所有口型兜底
+        spec["full_shapes"] = {k: v for k, v in clean.items() if k != "closed"}
+        spec["closed_eye_shapes"] = {"closed": bl} if bl else None
+        spec["blink"] = None
+        spec["mouth"] = str(Path(ch).parent)
+    else:
+        spec["full_shapes"] = None
+        spec["closed_eye_shapes"] = None
+        spec["blink"] = bl or None
+        cur_mouth = spec.get("mouth")
+        if not (cur_mouth and Path(str(cur_mouth)).is_dir()):
+            spec["mouth"] = str(Path(ch).parent)
+    if str(old_char) != str(ch):
+        STATE["anchor"] = None
+        STATE["output"] = ""
+    _invalidate()
+    save_settings()
+    return {"ok": True, "spec": spec}
+
+
 def autopair(kind: str, path: str):
     """选了一张图 → 把它同目录的其它素材一起配齐（旧版「一张图补齐整组」）。"""
     from gui import scan_project_folder
     spec = STATE["spec"]
+    spec.pop("manual", None)
     src = Path(path)
     folder = src.parent if src.is_file() else src
     if not folder.is_dir():
@@ -497,6 +626,9 @@ def autopair(kind: str, path: str):
 
 def set_spec(patch: dict):
     patch = dict(patch or {})
+    if any(k in patch for k in ("character", "mouth", "mode")):
+        # 用普通素材按钮改了立绘/口型/模式 → 以自动识别为准，清掉旧的手动槽位
+        STATE["spec"].pop("manual", None)
     if "text_mode" not in patch and (patch.get("midi") or patch.get("subtitle")):
         # 明确选了乐谱/字幕：自动退出文本模式，免得"选完没反应"
         patch["text_mode"] = False
@@ -530,6 +662,19 @@ def _check_files(spec: dict) -> tuple[list[str], list[str]]:
         v = spec.get(key)
         if isinstance(v, str) and v and not Path(v).exists():
             (soft if key in ("audio", "subtitle", "blink", "eyes") else missing).append(key)
+    man = spec.get("manual")
+    if isinstance(man, dict) and man.get("mode") == spec.get("mode"):
+        if man.get("character") and not Path(str(man["character"])).exists():
+            if "character" not in missing:
+                missing.append("character")
+        if man.get("blink") and not Path(str(man["blink"])).exists():
+            if "blink" not in soft:
+                soft.append("blink")
+        for v in (man.get("mouths") or {}).values():
+            if v and not Path(str(v)).exists():
+                if "mouth" not in missing:
+                    missing.append("mouth")
+                break
     return missing, soft
 
 
@@ -575,6 +720,9 @@ def _fix_stale_swap(spec: dict) -> bool:
     """
     if spec.get("mode") != "swap":
         return False
+    man = spec.get("manual")
+    if isinstance(man, dict) and man.get("mode") == "swap":
+        return False      # 手动逐项指定过的整图素材：不要按文件名推导去回退模式
     shapes = spec.get("full_shapes") or {}
     ch = spec.get("character")
     if not shapes or not ch:
@@ -618,9 +766,10 @@ def build(force: bool = False):
             names = {"character": "立绘", "mouth": "口型素材", "midi": "乐谱/工程"}
             return {"error": "文件找不到了：" + "、".join(names.get(k, k) for k in missing)
                              + "（可能被移动或删除了，重新选一次）"}
+        manual_on = _manual_active(spec)
         if not spec.get("character"):
             return {"error": "还没有选立绘"}
-        if not spec.get("mouth"):
+        if not spec.get("mouth") and not manual_on:
             return {"error": "还没有口型素材"}
         text_on = bool(spec.get("text_mode") and str(spec.get("lyrics_text") or "").strip())
         if (not spec.get("midi") and not spec.get("subtitle")
@@ -629,9 +778,9 @@ def build(force: bool = False):
             BUILT.update(cfg=BASE["cfg"], timeline=BASE["base"], syllables=[],
                          duration=BASE["duration"], signature=_signature())
             return BUILT
-        if not _folder_has_vowels(spec.get("mouth")):
+        if not manual_on and not _folder_has_vowels(spec.get("mouth")):
             _heal_mouth(spec)
-        if spec.get("mouth") and Path(spec["mouth"]).exists() \
+        if not manual_on and spec.get("mouth") and Path(spec["mouth"]).exists() \
                 and _mouth_looks_like_art(str(spec["mouth"]), spec.get("character") or ""):
             STATE["spec"]["mouth"] = None
             spec["mouth"] = None
@@ -2328,6 +2477,7 @@ def call(fn: str, args: dict | None = None):
              "scale_bg": scale_bg, "reset_bg": reset_bg,
              "commit_drag": commit_drag,
              "tracks": _track_list, "set_track": set_track, "autopair": autopair,
+             "manual_info": manual_info, "set_manual_slots": set_manual_slots,
              "suggest": suggest,
              "mod_links": mod_links, "set_mod_links": set_mod_links,
              "custom_shapes": custom_shapes, "add_custom_shape": add_custom_shape,

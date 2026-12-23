@@ -390,6 +390,61 @@ def main() -> int:
         check("选字幕后自动退出文本模式",
               not api.STATE["spec"].get("text_mode"))
         api.set_text("", False)
+
+        # ⑫ 逐个手动导入（spec["manual"]，不改自动识别）
+        mdir = folder / "口型"
+        if not mdir.is_dir():
+            mdir = folder
+        found = api._mouth_shapes_in(mdir)
+        pick = {}
+        for k, v in found.items():
+            base = k.rstrip("0123456789")
+            if base in ("A", "I", "U", "E", "O") and base not in pick:
+                pick[base] = v
+            elif k == "closed":
+                pick["closed"] = v
+        if pick:
+            r_man = api.call("set_manual_slots", {
+                "mode": "overlay", "character": str(a),
+                "blink": str(b) if b else "", "mouths": pick})
+            check("手动槽位保存成功（贴嘴）",
+                  bool(r_man.get("ok")) and api.STATE["spec"].get("manual", {}).get("mode") == "overlay",
+                  str(r_man.get("error") or "")[:60])
+            bld = api.build(force=True)
+            cfg_m = api.BASE.get("cfg") or {}
+            check("手动槽位可构建且口型用指定文件",
+                  "error" not in bld
+                  and Path(cfg_m["character"]["path"]).name == a.name
+                  and all(Path(cfg_m["mouth"]["shapes"].get(k, "")).resolve() == Path(v).resolve()
+                          for k, v in pick.items()),
+                  str(bld.get("error") or ""))
+            if b:
+                check("手动闭眼立绘生效（贴嘴）",
+                      Path(cfg_m["character"].get("blink_path") or "").name == b.name)
+            check("手动槽位可出预览帧", len(api.frame(0.5, 220, 80)) > 1000)
+            minfo = api.manual_info()
+            check("手动槽位可回读到弹窗",
+                  Path((minfo["drafts"]["overlay"].get("character") or "")).name == a.name)
+            r_sw = api.call("set_manual_slots", {
+                "mode": "swap", "character": str(a),
+                "blink": str(b) if b else "", "mouths": pick})
+            bld2 = api.build(force=True)
+            cfg_s = api.BASE.get("cfg") or {}
+            check("手动槽位保存成功（整图切换）",
+                  bool(r_sw.get("ok")) and "error" not in bld2
+                  and cfg_s.get("mouth", {}).get("mode") == "swap"
+                  and cfg_s.get("mouth", {}).get("shapes", {}).get("A") == pick.get("A"),
+                  str(r_sw.get("error") or bld2.get("error") or ""))
+            if b:
+                check("手动闭眼立绘生效（整图切换）",
+                      "closed" in (cfg_s.get("mouth", {}).get("closed_eye_shapes") or {}))
+            check("手动槽位缺睁眼立绘会报错",
+                  not api.call("set_manual_slots", {"mode": "overlay", "character": "", "mouths": pick}).get("ok"))
+            check("手动槽位没有元音会报错",
+                  not api.call("set_manual_slots", {"mode": "overlay", "character": str(a),
+                                                    "mouths": {"closed": pick.get("closed")}}).get("ok"))
+            api.set_spec({"character": str(a)})
+            check("普通方式重选素材后清掉手动槽位", "manual" not in api.STATE["spec"])
     finally:
         try:
             os.chdir(str(ROOT))

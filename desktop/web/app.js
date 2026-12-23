@@ -115,6 +115,10 @@ function baseName(p) {
   return parts[parts.length - 1] || p;
 }
 
+function shortPath(p) {
+  return baseName(p);
+}
+
 /* 调系统文件对话框；没选到东西一定要说出来，别让用户以为按钮坏了 */
 async function pickPath(kind) {
   const r = await api('pick', { kind });
@@ -2518,6 +2522,8 @@ function bindExtra() {
   const chip = $('#cur-track');
   if (chip) chip.onclick = openTracks;   // 顶栏轨道标签也能点开选择
   $('#btn-shapes').onclick = openShapes;
+  const bm = $('#btn-manual');
+  if (bm) bm.onclick = openManual;
   $('#btn-modmap').onclick = openModMap;
   $('#preset-import').onclick = async () => {
     const r = await api('pick', { kind: 'preset' });
@@ -3285,6 +3291,118 @@ async function openShapes() {
       await api('save_settings');
       await prepare();
       log('口型设置已更新');
+    });
+}
+
+/* ================= 逐个手动导入（自动识别不动，只覆盖手动槽位） ================= */
+
+async function openManual() {
+  const info = await api('manual_info');
+  if (!info.ok) { log('打开「逐个手动导入」失败：' + (info.error || '')); return; }
+  const drafts = JSON.parse(JSON.stringify(info.drafts || {}));
+  ['overlay', 'swap'].forEach((m) => {
+    if (!drafts[m]) drafts[m] = { character: '', blink: '', mouths: {} };
+    drafts[m].mouths = drafts[m].mouths || {};
+  });
+  let active = info.mode === 'swap' ? 'swap' : 'overlay';
+  let errMsg = '';
+
+  const VOWELS = ['A', 'I', 'U', 'E', 'O'];
+  const VARIANTS = ['A2', 'I2', 'U2', 'E2', 'O2'];
+  const VLABEL = { A: 'a', I: 'i', U: 'u', E: 'e', O: 'o' };
+
+  modal('逐个手动导入', '自动识别保持原样；这里指定的文件会覆盖对应槽位。睁眼立绘必选，闭眼立绘与口型变体可选。',
+    (body) => {
+      const draw = () => {
+        body.innerHTML = '';
+        const tabs = el('div', 'seg manual-tabs');
+        [['overlay', '贴嘴模式 · 小嘴图'], ['swap', '整图切换 · 完整立绘']].forEach(([m, label]) => {
+          const b = el('button', 'seg-btn' + (active === m ? ' on' : ''), label);
+          b.type = 'button';
+          b.onclick = () => { active = m; errMsg = ''; draw(); };
+          tabs.appendChild(b);
+        });
+        body.appendChild(tabs);
+
+        const d = drafts[active];
+        d.mouths = d.mouths || {};
+        body.appendChild(el('div', 'manual-note', active === 'swap'
+          ? '睁眼立绘 = 睁眼闭嘴的完整立绘；各口型 = 张嘴的完整立绘；闭眼立绘可选（眨眼时用这一张闭眼闭嘴兜底）。'
+          : '睁眼立绘 = 没有嘴的立绘；各口型 = 小嘴 PNG（a/i/u/e/o）；闭嘴与闭眼立绘可选。'));
+
+        const get = (slot) => slot === 'character' ? (d.character || '')
+          : slot === 'blink' ? (d.blink || '') : (d.mouths[slot] || '');
+        const set = (slot, v) => {
+          if (slot === 'character') d.character = v;
+          else if (slot === 'blink') d.blink = v;
+          else if (v) d.mouths[slot] = v;
+          else delete d.mouths[slot];
+        };
+        const addSec = (title) => { body.appendChild(el('div', 'manual-sec-title', title)); };
+        const addRow = (slot, label, badge, badgeCls) => {
+          const row = el('div', 'manual-row');
+          const k = el('div', 'mk');
+          k.appendChild(el('span', null, label));
+          if (badge) k.appendChild(el('span', 'mbadge ' + (badgeCls || ''), badge));
+          const val = get(slot);
+          const v = el('div', 'mv' + (val ? '' : ' empty'), val ? baseName(val) : '未指定');
+          v.title = val || '';
+          const ops = el('div', 'mops');
+          const pick = el('button', 'clay-btn ghost small', '选择…');
+          pick.type = 'button';
+          pick.onclick = async () => {
+            const r = await api('pick', { kind: 'image' });
+            if (!r.ok || !r.path) return;
+            set(slot, r.path);
+            errMsg = '';
+            draw();
+          };
+          ops.appendChild(pick);
+          if (val) {
+            const clr = el('button', 'clay-btn ghost small', '✕');
+            clr.type = 'button';
+            clr.title = '清除';
+            clr.onclick = () => { set(slot, ''); errMsg = ''; draw(); };
+            ops.appendChild(clr);
+          }
+          row.append(k, v, ops);
+          body.appendChild(row);
+        };
+
+        addSec('立绘');
+        addRow('character', active === 'swap' ? '睁眼立绘（闭嘴整图）' : '睁眼立绘（无嘴）', '必选', 'req');
+        addRow('blink', active === 'swap' ? '闭眼立绘（闭眼闭嘴）' : '闭眼立绘（无嘴闭眼）', '可选', 'opt');
+
+        addSec('口型（至少填一个元音，建议 a / i / u / e / o 全填）');
+        const mouthSlots = VOWELS.map((k) => [k, '口型 ' + VLABEL[k]]);
+        if (active === 'overlay') mouthSlots.push(['closed', '闭嘴 closed']);
+        mouthSlots.forEach(([slot, label]) => addRow(slot, label,
+          slot === 'closed' ? '可选' : '', slot === 'closed' ? 'opt' : ''));
+
+        addSec('口型变体（可选）');
+        const extraVars = Object.keys(d.mouths).filter((k) =>
+          /^[AIUEO]\d+$/.test(k) && !VARIANTS.includes(k));
+        [...VARIANTS, ...extraVars].forEach((slot) =>
+          addRow(slot, '变体 ' + slot.toLowerCase(), '可选', 'opt'));
+
+        if (errMsg) body.appendChild(el('div', 'manual-err', errMsg));
+      };
+      draw();
+    },
+    async () => {
+      const d = drafts[active];
+      errMsg = '';
+      if (!d.character) { errMsg = '请先指定「睁眼立绘」'; draw(); throw new Error(errMsg); }
+      const r = await api('set_manual_slots', {
+        mode: active, character: d.character, blink: d.blink || '',
+        mouths: d.mouths || {},
+      });
+      if (!r.ok) { errMsg = r.error || '保存失败'; draw(); throw new Error(errMsg); }
+      S.spec = r.spec;
+      renderAssets();
+      await api('save_settings');
+      await prepare();
+      log('已按手动指定的立绘/口型更新：' + baseName(r.spec.character || ''));
     });
 }
 

@@ -657,6 +657,51 @@ body.dragging .card { box-shadow: 0 0 0 3px rgba(248,180,217,.5), var(--shadow-c
 .cover-ops .clay-btn { padding: 6px 9px; font-size: 12px; }
 .cover-ops .clay-switch { --w: 38px; --h: 22px; }
 
+
+/* ---------------- 逐个手动导入弹窗 ---------------- */
+.manual-tabs { margin-bottom: 2px; }
+.manual-note {
+  font-size: 12px; color: var(--text-soft); line-height: 1.6;
+  background: #fffafd; border-radius: 14px; padding: 8px 12px;
+  box-shadow: inset 2px 2px 5px rgba(255,255,255,.9), inset -2px -2px 5px rgba(124,63,88,.05);
+}
+.manual-sec-title {
+  font-size: 12px; font-weight: 800; color: var(--text-soft);
+  margin-top: 4px; display: flex; align-items: center; gap: 6px;
+}
+.manual-row {
+  display: grid; grid-template-columns: 158px minmax(0, 1fr) auto;
+  gap: 8px; align-items: center; padding: 6px 10px; border-radius: 13px;
+  background: #fffafd;
+  box-shadow: inset 2px 2px 5px rgba(255,255,255,.9), inset -2px -2px 5px rgba(124,63,88,.05);
+}
+.manual-row .mk {
+  font-size: 11.5px; font-weight: 800; color: var(--text-soft);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px; line-height: 1.35;
+}
+.manual-row .mv {
+  font-size: 11.5px; font-weight: 700; color: #5d8fa7;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.manual-row .mv.empty { color: #c4b2bc; font-weight: 400; }
+.manual-row .mops { display: flex; gap: 5px; }
+.manual-row .mops .clay-btn { padding: 4px 8px; font-size: 11.5px; }
+.mbadge {
+  font-size: 9.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
+  background: #f7eef3; color: var(--text-soft); white-space: nowrap;
+}
+.mbadge.req { background: #ffe1ef; color: #b7618f; }
+.mbadge.opt { background: #eef5f8; color: #6a8fa3; }
+.manual-err {
+  font-size: 12px; font-weight: 700; color: #b23b4a;
+  background: #fff0f1; border-radius: 12px; padding: 7px 10px;
+}
+@media (max-width: 560px) {
+  .manual-row { grid-template-columns: 1fr auto; }
+  .manual-row .mv { grid-column: 1 / 2; }
+  .manual-row .mops { grid-column: 2 / 3; grid-row: 1 / 3; }
+}
+
 /* ---------------- 弹窗 ---------------- */
 .mask {
   position: fixed; inset: 0; z-index: 50;

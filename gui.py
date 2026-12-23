@@ -871,6 +871,10 @@ def build_config(spec: dict, anchor: tuple[float, float], language: str) -> dict
 
     mode = spec.get("mode", "overlay")
     cfg["mouth"]["mode"] = mode
+    # 逐个手动导入（spec["manual"]）：开启时只覆盖对应槽位，自动识别逻辑原样保留
+    manual = spec.get("manual") if isinstance(spec.get("manual"), dict) else {}
+    manual_on = bool(manual.get("mode") == mode and manual.get("character"))
+    manual_mouths = manual.get("mouths") or {}
     if isinstance(anchor, dict):     # sidecar 直接传进来时兼容
         anchor = (anchor["anchor_x"], anchor["anchor_y"])
     if mode != "swap" and not anchor:      # 没标定过：兜底到画布中心，避免崩溃
@@ -878,16 +882,26 @@ def build_config(spec: dict, anchor: tuple[float, float], language: str) -> dict
     if mode == "swap":
         # 整图切换：closed = 基础立绘，其余为完整口型立绘
         shapes = {"closed": spec["character"]}
-        shapes.update(spec.get("full_shapes") or {})
+        if manual_on:
+            for name, path in manual_mouths.items():
+                if name != "closed" and path and Path(path).exists():
+                    shapes[name] = path
+            ce = {"closed": manual["blink"]} if manual.get("blink") and Path(manual["blink"]).exists() else None
+        else:
+            shapes.update(spec.get("full_shapes") or {})
+            ce = spec.get("closed_eye_shapes")
         cfg["mouth"]["shapes"] = shapes
-        ce = spec.get("closed_eye_shapes")
         if ce:
             cfg["mouth"]["closed_eye_shapes"] = ce
         # 锚点不使用，给画布中心占位
         cfg["mouth"]["anchor_x"] = W / 2
         cfg["mouth"]["anchor_y"] = H / 2
     else:
-        shapes = detect_mouth_folder(Path(spec["mouth"]))
+        if manual_on:
+            shapes = {name: path for name, path in manual_mouths.items()
+                      if path and Path(path).exists()}
+        else:
+            shapes = detect_mouth_folder(Path(spec["mouth"]))
         cfg["mouth"]["shapes"] = shapes
         # 锚点一律存「图片坐标」，渲染时再乘立绘缩放。
         # 以前这里乘了 factor，只有 factor=1 时才对；快速预览（factor×0.5）
