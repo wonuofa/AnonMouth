@@ -48,14 +48,13 @@
     }
   }
 
-  // ---- 备用下载 ----
+  // ---- 备用下载（按钮始终显示；有链接就填上） ----
   var mirror = $("mirror-link");
   if (mirror) {
     if (cfg.mirrorUrl) {
       mirror.href = cfg.mirrorUrl;
-      mirror.hidden = false;
-    } else {
-      mirror.hidden = true;
+      mirror.target = "_blank";
+      mirror.rel = "noopener";
     }
   }
 })();
