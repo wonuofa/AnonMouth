@@ -1,10 +1,10 @@
-"""打包「粘土版」为单文件 exe（桌面端当前形态：Python 引擎 + Edge 应用窗口）。
+"""打包 AnonMouth 为单文件 exe（桌面端当前形态：Python 引擎 + Edge 应用窗口）。
 
 用法：
     .venv\\Scripts\\python.exe build_clay_exe.py            # 无控制台（给用户）
     .venv\\Scripts\\python.exe build_clay_exe.py --console  # 带控制台（自测用，能看到报错）
 
-产物：dist/自动配口型_粘土版.exe
+产物：dist/AnonMouth.exe
 注意：设置/上传素材/日志都落在 **exe 所在目录**（desktop/api.py 的 _app_dir），
       所以 exe 要放在一个可写的文件夹里（别放 Program Files）。
 """
@@ -32,7 +32,7 @@ def main() -> int:
         "--distpath", distpath,
         "--onefile",
         "--console" if console else "--windowed",
-        "--name", "自动配口型_粘土版",
+        "--name", "AnonMouth",
         "--icon", str(ROOT / "desktop" / "web" / "icon.ico"),
         # 前端静态文件：server.py 用 Path(__file__).parent/"web" 找它们
         "--add-data", f"{ROOT / 'desktop' / 'web'};desktop/web",
@@ -57,8 +57,8 @@ def main() -> int:
     if r.returncode:
         print("打包失败", r.returncode)
         return r.returncode
-    built = Path(distpath) / "自动配口型_粘土版.exe"
-    out = ROOT / "dist" / "自动配口型_粘土版.exe"
+    built = Path(distpath) / "AnonMouth.exe"
+    out = ROOT / "dist" / "AnonMouth.exe"
     if built.exists():
         out.parent.mkdir(parents=True, exist_ok=True)
         built.replace(out)

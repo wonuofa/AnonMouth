@@ -1,12 +1,11 @@
 # AnonMouth
 
-> **当前版本：粘土版 v3.13（2026-12-23）** · 最新代码在 `main` 分支
-> （GitHub Release 最近发布为 v3.11；本地 `dist/` 已重打含 v3.13 的 exe，发布前需再推送/发新 Release）
+> **当前版本：v3.13（2026-12-23）** · 最新代码在 `main` 分支
 >
 > - **下载可执行版（Windows 64 位，免装 Python）**：
->   [AutoLipSync_v3.11_win64.zip](https://github.com/wonuofa/auto-lipsync/releases/download/v3.11/AutoLipSync_v3.11_win64.zip)（63 MB）
->   解压后双击 `自动配口型_粘土版.exe`。设置与素材会落在 exe 同目录，别放 `Program Files`。
->   > 比它旧的 v1.0 / v2.0 是 Tk 旧界面，功能少很多，别下。
+>   [AnonMouth_v3.13_win64.zip](https://github.com/wonuofa/auto-lipsync/releases/download/v3.13/AnonMouth_v3.13_win64.zip)（约 64 MB）
+>   解压后双击 `AnonMouth.exe`。设置与素材会落在 exe 同目录，别放 `Program Files`。
+>   > 比它旧的 v3.11 / v2.0 / v1.0 是旧版（v2.0 及以前为 Tk 旧界面），功能少很多，别下。
 > - **从源码跑（最新、推荐给会装 Python 的人）**：
 >   ```
 >   python -m venv .venv
@@ -48,7 +47,7 @@
 
 ## 最快上手：图形界面（推荐，3 步）
 
-**第 1 步：双击 `AnonMouth.exe`**（或打包版 `自动配口型_粘土版.exe`），打开界面。
+**第 1 步：双击 `AnonMouth.exe`**（或打包版 `dist\AnonMouth.exe`），打开界面。
 
 **第 2 步：把素材按固定名字放进同一个文件夹。** 支持两种素材组织方式，自动识别：
 
@@ -373,7 +372,7 @@ rem MIDI 不带歌词 → 用歌词文件
 桌面端换成了「Python 引擎 + 浏览器壳」：解析/时间轴/渲染/编码仍是原来那套 Python，
 界面改成粘土拟态的网页，用 Edge 的 `--app` 无地址栏窗口打开，像原生桌面窗口。
 
-- 启动：双击根目录 `AnonMouth.exe`（源码模式，自动找 `.venv`；打包版用 `dist/自动配口型_粘土版.exe`）。
+- 启动：双击根目录 `AnonMouth.exe`（源码模式，自动找 `.venv`；打包版用 `dist/AnonMouth.exe`）。
   旧版 Tk 界面只保留在 `legacy-tk` 分支/tag `legacy-tk-v49`，不再提供 bat 入口。
 - 前端源码：`desktop/web/`（无构建步骤，改完刷新即可）
 - 后端接口：`desktop/api.py`、`desktop/schema.py`、`desktop/server.py`

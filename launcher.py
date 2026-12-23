@@ -2,7 +2,7 @@
 
 行为：
 - 项目目录里有 `.venv` → 用 `pythonw.exe -m desktop.server` 启动（无黑框控制台）；
-- 没有 `.venv`、但同目录有打包好的 `自动配口型_粘土版.exe` → 直接启动它；
+- 没有 `.venv`、但同目录（或 dist/ 里）有打包好的 `AnonMouth.exe` → 直接启动它；
 - 都没有 → 弹出 Windows 对话框说明缺什么，不会静默失败。
 
 启动日志写到 `.logs/launcher.log`；启动失败（缺依赖/导入报错）会弹窗显示日志尾部，
@@ -18,7 +18,6 @@ import time
 from pathlib import Path
 
 APP_NAME = "AnonMouth"
-SERVER_EXE = "自动配口型_粘土版.exe"
 
 
 def app_dir() -> Path:
@@ -44,12 +43,18 @@ def find_command(base: Path, extra_args: list[str]):
             return ([str(py), "-m", "desktop.server", *extra_args],
                     str(base), f"源码模式（{name}）")
 
-    exe = base / SERVER_EXE
-    try:
-        same = exe.is_file() and exe.resolve() == Path(sys.executable).resolve()
-    except OSError:
-        same = False
-    if exe.is_file() and not same:
+    # 打包独立版：优先同目录 / dist/ 的 AnonMouth.exe（兼容旧文件名）
+    for exe in (base / "AnonMouth.exe", base / "dist" / "AnonMouth.exe",
+                base / "自动配口型_粘土版.exe",
+                base / "dist" / "自动配口型_粘土版.exe"):
+        if not exe.is_file():
+            continue
+        try:
+            same = exe.resolve() == Path(sys.executable).resolve()
+        except OSError:
+            same = False
+        if same:
+            continue
         return ([str(exe), *extra_args], str(base), "独立包")
     return None
 
@@ -66,7 +71,8 @@ def main() -> int:
             "   python -m venv .venv\n"
             "   .venv\\Scripts\\pip install -r requirements.txt\n"
             "   然后再双击本启动器；\n"
-            "② 或者直接双击打包版「自动配口型_粘土版.exe」。\n\n"
+            "② 或者直接双击打包版「dist\\AnonMouth.exe」"
+            "（发布包里的 AnonMouth.exe 本身就是独立包）。\n\n"
             f"当前目录：{base}"
         )
         return 1
