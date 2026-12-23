@@ -125,6 +125,7 @@ h1 { margin: 0 0 4px; font-size: 34px; line-height: 1.15; letter-spacing: -.02em
 .demo-tip { color: var(--sub); font-size: 12.5px; }
 
 /* precision */
+.aside-note { color: #bfbfbf; font-style: italic; text-decoration: line-through; }
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
 .stat {
   background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
