@@ -1,0 +1,50 @@
+"""打包根目录的专用启动器「启动器_粘土版.exe」。
+
+用法：
+    .venv\\Scripts\\python.exe build_launcher.py
+产物：
+    启动器_粘土版.exe（项目根目录，双击即启动；不再需要 bat）
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).parent
+VENV_PY = ROOT / ".venv" / "Scripts" / "python.exe"
+
+
+def main() -> int:
+    args = [
+        str(VENV_PY), "-m", "PyInstaller",
+        "--noconfirm", "--clean",
+        "--onefile", "--windowed",
+        "--name", "启动器_粘土版",
+        "--icon", str(ROOT / "desktop" / "web" / "icon.ico"),
+        # 启动器本身只用标准库；这些重依赖不打包
+        "--exclude-module", "PIL",
+        "--exclude-module", "numpy",
+        "--exclude-module", "torch",
+        "--exclude-module", "tkinter",
+        str(ROOT / "launcher.py"),
+    ]
+    print(" ".join(args), flush=True)
+    r = subprocess.run(args, cwd=str(ROOT))
+    if r.returncode:
+        print("打包失败", r.returncode)
+        return r.returncode
+    built = ROOT / "dist" / "启动器_粘土版.exe"
+    out = ROOT / "启动器_粘土版.exe"
+    if built.exists():
+        if out.exists():
+            out.unlink()
+        built.replace(out)
+    if not out.exists():
+        print("没找到产物")
+        return 1
+    print("产物:", out, f"{out.stat().st_size / 1048576:.1f} MB")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

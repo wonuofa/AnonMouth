@@ -370,12 +370,12 @@ def main():
     url = f"http://127.0.0.1:{port}/"
     if "--no-window" in sys.argv:
         how = "headless"
-        print(f"[粘土版] {url}  (headless)")
+        print(f"[粘土版] {url}  (headless)", flush=True)
         print("READY", url, flush=True)
         while True:
             time.sleep(3600)
     how = _open_window(url)
-    print(f"[粘土版] {url}  ({how})")
+    print(f"[粘土版] {url}  ({how})", flush=True)
 
     # 前端每 2 秒 ping；窗口关掉后没心跳就退出，避免留下孤儿进程。
     # 注意：窗口在后台时浏览器会把定时器降频到一分钟一次，所以

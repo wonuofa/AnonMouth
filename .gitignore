@@ -45,3 +45,7 @@ dist/
 build/
 *.spec
 .uploads/
+
+# 启动器产物 / 运行日志
+/启动器_粘土版.exe
+.logs/
