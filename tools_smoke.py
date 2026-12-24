@@ -483,6 +483,38 @@ def main() -> int:
         bld_kf = api.build(force=True)
         check("旧双关键帧设置不会再让构建报错", "error" not in bld_kf,
               str(bld_kf.get("error") or ""))
+
+        # ⑭ SRT 字幕：逐字拆音节 + 文本时间轴可视化数据（汉字原文）
+        srt = tmp / "smoke_sub.srt"
+        srt.write_text("1\n00:00:00,500 --> 00:00:02,500\n今天天气很好\n\n"
+                       "2\n00:00:02,800 --> 00:00:05,200\n我们出去走走吧！\n",
+                       encoding="utf-8")
+        api.set_spec({"subtitle": str(srt), "text_mode": False, "midi": None})
+        m_srt = api.meta()
+        ph_srt = m_srt.get("text_phrases") or []
+        nt_srt = m_srt.get("notes") or []
+        check("SRT 模式识别为 subtitle 且带文本时间轴句表",
+              bool(m_srt.get("ok")) and m_srt.get("source") == "subtitle"
+              and len(ph_srt) == 2 and ph_srt[0].get("text") == "今天天气很好"
+              and abs(ph_srt[1].get("end", 0) - 5.2) < 1e-3
+              and (m_srt.get("text_info") or {}).get("syllables") == len(nt_srt),
+              str(m_srt.get("error") or ph_srt)[:100])
+        check("SRT 每条按汉字拆成音节（汉字原文进 notes）",
+              [n[3] for n in nt_srt] == list("今天天气很好我们出去走走吧"),
+              "".join(str(n[3]) for n in nt_srt)[:30])
+        check("SRT 音节时间落在各自字幕时间段内",
+              all(0.5 - 1e-3 <= n[0] < n[1] <= 2.5 + 1e-3 for n in nt_srt[:6])
+              and all(2.8 - 1e-3 <= n[0] < n[1] <= 5.2 + 1e-3 for n in nt_srt[6:])
+              and nt_srt[0][0] >= 0.5 - 1e-3 and nt_srt[-1][1] <= 5.2 + 1e-3)
+        check("SRT 模式可出预览帧", len(api.frame(1.2, 220, 80)) > 1000)
+        api.set_override(0.5, "A", False, end=0.833)
+        m_ov = api.meta()
+        check("SRT 模式可逐字改口型（覆盖生效）",
+              len(m_ov.get("overrides") or []) == 1
+              and any(abs(s[0] - 0.5) < 1e-3 and s[2] == "A"
+                      for s in (m_ov.get("segments") or [])))
+        api.clear_overrides()
+        api.set_spec({"subtitle": None})
     finally:
         try:
             os.chdir(str(ROOT))

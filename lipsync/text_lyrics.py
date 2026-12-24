@@ -533,6 +533,62 @@ def _distribute(phrase: TextPhrase, start: float, end: float, out: list[Syllable
         t += dur + u.pause_after * per
 
 
+def build_subtitle_syllables(cues, language: str = "auto"):
+    """字幕 cue（每条一个 Syllable）→ 逐字/逐词音节 + 句表。
+
+    SRT 只给整句的时间，口型要逐字动、时间轴也要能逐字显示原文：
+    每条字幕保持自己的起止时间，内部复用文本模式的切分与读音（中文一字一音节、
+    日文词级读音、英文整词），按权重把时长铺到每个字/词上；整句原文保留进
+    ``text_phrases``，前端用「字幕时间轴」（和文本时间轴同一套可视化）显示。
+    """
+    out: list[Syllable] = []
+    phrases: list[dict] = []
+    for cue in cues or []:
+        txt = str(getattr(cue, "text", "") or "").strip()
+        kind = str(getattr(cue, "kind", "normal") or "normal")
+        try:
+            start = float(getattr(cue, "start", 0.0) or 0.0)
+            end = float(getattr(cue, "end", start) or start)
+        except (TypeError, ValueError):
+            continue
+        if not txt or end <= start or kind in ("breath", "continuation"):
+            continue
+        lang = _line_lang(txt, language)
+        units = split_units(txt, language)
+        before = len(out)
+        if units:
+            total = sum(max(0.01, float(u.weight)) + max(0.0, float(u.pause_after))
+                        for u in units)
+            per = (end - start) / total if total > 0 else 0.0
+            t = start
+            for u in units:
+                if t >= end - 0.004 and len(out) > before:
+                    break
+                dur = max(0.02, float(u.weight) * per)
+                if t + dur > end:
+                    dur = max(0.02, end - t)
+                sy = Syllable(text=u.text, kind="normal",
+                              start=round(t, 4), end=round(t + dur, 4), note=0)
+                if u.morae:
+                    sy.morae = list(u.morae)
+                sy.lang = lang
+                out.append(sy)
+                t += dur + max(0.0, float(u.pause_after)) * per
+        if len(out) == before:
+            # 切不出音节（纯符号等）：整句当一个音节，至少别丢
+            sy = Syllable(text=txt, kind="normal",
+                          start=round(start, 4), end=round(end, 4), note=0)
+            sy.lang = lang
+            out.append(sy)
+        phrases.append({"index": len(phrases), "text": txt,
+                        "start": round(start, 3), "end": round(end, 3)})
+
+    info = {"aligned": True, "phrases": len(phrases), "syllables": len(out),
+            "unit": DEFAULT_UNIT,
+            "duration": round(max((s.end for s in out), default=0.0), 3)}
+    return out, phrases, info
+
+
 def build_text_syllables(text: str, language: str = "auto",
                          audio_path: str | None = None):
     """文本 (+ 可选音频) → (syllables, phrases_meta, info)。

@@ -227,6 +227,24 @@ def main() -> int:
               bool(r2.get("ok")) and bool(m2.get("ok")) and m2.get("mode") == "swap"
               and len(m2.get("notes") or []) > 0,
               f"error={r2.get('error') or m2.get('error') or ''}")
+
+        # SRT 字幕：逐字拆音节 + 文本时间轴句表（汉字原文可视化）
+        call(base, "set_text", {"text": "", "enabled": False})
+        srt = assets / "sub.srt"
+        srt.write_text("1\n00:00:00,500 --> 00:00:02,500\n今天天气很好\n\n"
+                       "2\n00:00:02,800 --> 00:00:05,200\n我们出去走走吧！\n",
+                       encoding="utf-8")
+        call(base, "set_spec", {"patch": {"subtitle": str(srt), "midi": None,
+                                          "text_mode": False}})
+        ms = call(base, "meta")
+        phs = ms.get("text_phrases") or []
+        nts = ms.get("notes") or []
+        check("SRT 字幕可构建为「字幕时间轴」（句表 + 逐字汉字）",
+              bool(ms.get("ok")) and ms.get("source") == "subtitle"
+              and len(phs) == 2 and phs[0].get("text") == "今天天气很好"
+              and "".join(str(n[3]) for n in nts) == "今天天气很好我们出去走走吧"
+              and (ms.get("text_info") or {}).get("syllables") == len(nts),
+              f"error={ms.get('error') or ''} phrases={len(phs)} notes={len(nts)}")
     except Exception as exc:
         import traceback
         traceback.print_exc()

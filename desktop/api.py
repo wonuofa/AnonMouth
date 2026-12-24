@@ -973,12 +973,13 @@ def meta():
     mod = _mod_series(cfg, timeline, duration)
     src = _source_kind()
     text_on = src == "text"
+    text_like = src in ("text", "subtitle")   # 字幕模式也用「文本时间轴」可视化
     return {
         "ok": True,
         "duration": duration,
         "source": src,
-        "text_phrases": list(cfg.get("text_phrases") or []) if text_on else [],
-        "text_info": dict(cfg.get("text_info") or {}) if text_on else None,
+        "text_phrases": list(cfg.get("text_phrases") or []) if text_like else [],
+        "text_info": dict(cfg.get("text_info") or {}) if text_like else None,
         "fps": cfg["fps"],
         "canvas": [cfg["canvas"]["width"], cfg["canvas"]["height"]],
         "segments": segments,
@@ -1003,7 +1004,7 @@ def meta():
         "notes": _note_list(b.get("syllables")),
         "eye_overrides": _norm_eye_overrides(),
         "demo": BASE["sig"] == "__demo__",
-        "tracks": [] if text_on else _track_list(),
+        "tracks": [] if text_like else _track_list(),
         "track_index": 0 if text_on else int(STATE["spec"].get("midi_track") or 0),
     }
 
@@ -1277,11 +1278,13 @@ def set_track(index: int):
 
 def _track_line(cfg):
     spec = STATE["spec"]
-    if _text_active():
+    if _text_active() or _source_kind() == "subtitle":
         info = cfg.get("text_info") or {}
         ph = cfg.get("text_phrases") or []
-        how = "音频包络对齐" if info.get("aligned") else "节奏估算"
-        return f"台词文本 · {len(ph)} 句 · {info.get('syllables', 0)} 音节 · {how}"
+        if _text_active():
+            how = "音频包络对齐" if info.get("aligned") else "节奏估算"
+            return f"台词文本 · {len(ph)} 句 · {info.get('syllables', 0)} 音节 · {how}"
+        return f"字幕 · {len(ph)} 句 · {info.get('syllables', 0)} 音节 · 按字幕时间"
     if not spec.get("midi"):
         return ""
     name = Path(spec["midi"]).name
@@ -1533,10 +1536,10 @@ def _srt_rows():
 
 def _srt_items(mode: str = "line", gap: float = 0.3, space: bool = False):
     """把当前 BASE 的音节合并成字幕条目 [[start, end, 文本], ...]。"""
-    if _text_active() and str(mode) != "syllable":
+    if (_text_active() or _source_kind() == "subtitle") and str(mode) != "syllable":
         ph = (BASE.get("cfg") or {}).get("text_phrases") or []
         if ph:
-            # 文本模式按句导出：原文整行，不是拼起来的音节
+            # 文本/字幕模式按句导出：原文整行，不是拼起来的音节
             return [[float(p["start"]), float(p["end"]), str(p["text"])] for p in ph]
     rows = _srt_rows()
     if not rows:

@@ -1308,10 +1308,18 @@ def prepare_timeline(spec, anchor, language, log=lambda s: None):
             more = f" 等 {len(names)} 个" if len(names) > 10 else ""
             log(f"可用参数：{shown}{more}")
     elif spec.get("subtitle"):
-        # 字幕文件（SRT/VTT/LRC）：时间轴直接来自字幕，跳过 ASR
+        # 字幕文件（SRT/VTT/LRC）：时间轴直接来自字幕，跳过 ASR；
+        # 每条字幕内部再拆成逐字/逐词音节，前端复用「文本时间轴」显示汉字原文
         from lipsync.srt_parser import parse_subtitles
-        syllables = parse_subtitles(spec["subtitle"])
-        log(f"字幕：{len(syllables)} 条")
+        from lipsync.text_lyrics import build_subtitle_syllables
+        cues = parse_subtitles(spec["subtitle"])
+        if not cues:
+            raise ValueError("字幕文件里没有可用的条目（检查时间轴与文本）")
+        syllables, text_phrases, info = build_subtitle_syllables(cues, language)
+        cfg["text_phrases"] = text_phrases
+        cfg["text_info"] = info
+        log(f"字幕：{info.get('phrases', 0)} 条 / {info.get('syllables', 0)} 个音节"
+            "（逐字按字幕时间铺开）")
     else:
         from lipsync.audio_align import align_audio
 

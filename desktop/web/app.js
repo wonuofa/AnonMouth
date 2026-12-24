@@ -722,15 +722,19 @@ async function prepare() {
   }
   S.textPhrases = m.text_phrases || [];
   S.textInfo = m.text_info || null;
-  if (m.source === 'text') {
+  if (m.source === 'text' || m.source === 'subtitle') {
     const n = S.textPhrases.length;
     if (!Number.isInteger(S.textPhrase) || S.textPhrase < 0 || S.textPhrase >= n) S.textPhrase = 0;
-    const key = JSON.stringify([S.textInfo, n]);
+    const key = JSON.stringify([S.textInfo, n, m.source]);
     if (S.textKey !== key) {
       S.textKey = key;
       const ti = S.textInfo || {};
-      log(`台词文本：${ti.phrases || n} 句 · ${ti.syllables || 0} 音节（`
-          + (ti.aligned ? '按音频包络对齐' : '没有音频，按节奏估算') + '）');
+      if (m.source === 'subtitle') {
+        log(`字幕时间轴：${ti.phrases || n} 句 · ${ti.syllables || 0} 个音节（逐字按字幕时间显示）`);
+      } else {
+        log(`台词文本：${ti.phrases || n} 句 · ${ti.syllables || 0} 音节（`
+            + (ti.aligned ? '按音频包络对齐' : '没有音频，按节奏估算') + '）');
+      }
     }
   } else {
     S.textPhrase = 0;
@@ -1001,8 +1005,14 @@ function eyeOverrideAt(note) {
 
 /* ---------------- 文本时间轴（文本模式） ---------------- */
 
+function isSubtitleMode() {
+  return !!(S.meta && S.meta.source === 'subtitle');
+}
+
+// 字幕模式（SRT/VTT/LRC）也走同一套「文本时间轴」可视化：
+// 句条 + 逐字/逐词音节带，直接显示原文汉字，可点字改口型
 function isTextMode() {
-  return !!(S.meta && S.meta.source === 'text');
+  return !!(S.meta && (S.meta.source === 'text' || S.meta.source === 'subtitle'));
 }
 
 function textPhrases() {
@@ -2714,9 +2724,10 @@ function applyMetaExtras(m) {
       ? `轨道（${m.track_index + 1}/${m.tracks.length}）…` : '轨道…';
   }
   updateTrackChip(m);
-  const isTxt = (m.source === 'text');
+  const isSub = (m.source === 'subtitle');
+  const isTxt = (m.source === 'text' || isSub);
   const rt = $('#roll-title');
-  if (rt) rt.textContent = isTxt ? '文本时间轴' : '钢琴卷帘';
+  if (rt) rt.textContent = isSub ? '字幕时间轴' : (isTxt ? '文本时间轴' : '钢琴卷帘');
   const rh = $('#roll-hint');
   if (rh) {
     rh.textContent = isTxt
@@ -2957,7 +2968,8 @@ function openSrtExport() {
   if (!S.meta || !S.duration) { log('还没有素材/乐谱，导不出字幕'); return; }
   const isTxt = isTextMode();
   const tracks = isTxt
-    ? [{ index: 0, name: '台词文本', singer: '', notes: (S.notes || []).length, duration: S.duration }]
+    ? [{ index: 0, name: isSubtitleMode() ? '字幕文件' : '台词文本', singer: '',
+         notes: (S.notes || []).length, duration: S.duration }]
     : (S.meta.tracks || []);
   if (!tracks.length) { log('这个工程没有可导出的轨道'); return; }
 

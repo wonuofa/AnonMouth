@@ -150,6 +150,12 @@ AnonMouth（原「自动配口型」）从 **2026-10-08** 起步到 **2026-12-24
 
 ## 2026-12-25 · v3.20（候选，待测试后发布）
 - **修复发布版 GPU 渲染失效**：`build_clay_exe.py` 一直 `--exclude-module moderngl` 且未收集 `glcontext`，打包 exe 里 `import moderngl` 失败 → GPU 永远回退 CPU；改为 `--collect-all moderngl`、`--collect-all glcontext` 并去掉排除。打包 exe 实测 `[GPU] OpenGL 合成 + 编码器 h264_nvenc`、GPU 管线完成；源码同样正常。README/requirements 同步说明 GPU 已内置（仅 MP4 且无背景图）。
+
+## 2026-12-25 · v3.21（候选，待测试后发布）
+- **SRT 字幕接入「文本时间轴」可视化**：导入 `.srt/.vtt/.lrc` 后，底部不再是钢琴卷帘那行「这首歌没有音符（字幕/纯音频模式）」，而是和台词文本同一套的「字幕时间轴」——顶部句条（点它换句）＋当前句按字/词拆开的音节带，直接显示字幕原文汉字/日文/英文，点某个字可改口型与眼睛（覆盖随工程保存）。
+- 后端 `lipsync/text_lyrics.py` 新增 `build_subtitle_syllables()`：每条字幕保持原起止时间，句内复用文本模式的切分与读音（中文一字一音节、日文词级读音、英文整词），按权重铺到每个字/词；整句原文写入 `text_phrases`。`gui.prepare_timeline` 字幕分支改用它；`desktop/api.py` meta 对 `subtitle` 也返回 `text_phrases/text_info` 与 `track` 摘要，导出 SRT 的「按句」模式直接使用字幕原句。
+- 前端 `isTextMode()` 覆盖 `subtitle`，`#roll-title` 显示「字幕时间轴」；点句条/点字编辑、空格播放等交互与文本模式一致。
+- 验证：`tools_smoke.py` 新增 5 项字幕回归（句表/逐字拆分/时间不越界/预览帧/逐字覆盖）→ **73 项全过**；Playwright 实测导入中文字幕 SRT：标题「字幕时间轴」、音节带显示「今 天 天 气 很 好」、点字弹出编辑框并成功把「今」改成 A 口型、点句条切到第 2 句；无 JS 报错。打包 exe 同样实测通过。
 ---
 
 ## 附：Git 标签与发布对照
