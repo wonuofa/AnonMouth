@@ -48,15 +48,18 @@ def main() -> int:
         "--collect-data", "pykakasi",
         "--collect-submodules", "mido",
         "--collect-all", "sounddevice",
+        # GPU 渲染（MP4）：moderngl + glcontext（wgl/mgl 编译扩展）；
+        # 之前误排除，导致发布版勾选 GPU 永远走回退 CPU
+        "--collect-all", "moderngl",
+        "--collect-all", "glcontext",
         "--hidden-import", "yaml",
         "--hidden-import", "mido",
         "--collect-submodules", "lipsync",
         "--hidden-import", "desktop.api",
         "--hidden-import", "desktop.schema",
-        # 这些在 exe 里一律不用（GPU 渲染会回退 CPU）
+        # 这些在 exe 里一律不用
         "--exclude-module", "torch",
         "--exclude-module", "whisperx",
-        "--exclude-module", "moderngl",
         "--exclude-module", "pywebview",
         str(ROOT / "clay_main.py"),
     ]

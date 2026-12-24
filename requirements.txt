@@ -14,8 +14,8 @@ PyYAML>=6.0            # .ustx（OpenUtau）工程是 YAML 格式
 # 注意：whisperx 依赖 torch，建议在 Python 3.10 ~ 3.12 环境下安装。
 
 # ===== 可选依赖（GPU 渲染，仅 MP4）=====
-#   pip install moderngl
-# 勾选界面里的"GPU 渲染"后生效；无显卡/驱动不支持时自动回退 CPU。
+#   pip install moderngl   （发布版 exe 已内置 moderngl + glcontext，不用装）
+# 勾选界面里的"GPU 渲染"后生效（仅 MP4 且无背景图）；无显卡/驱动不支持时自动回退 CPU。
 
 # ===== 可选依赖（内置音频播放，缺失时自动降级无声）=====
 sounddevice>=0.4.6    # 音频播放（样本级 seek）；缺失时时间轴窗口降级为无声

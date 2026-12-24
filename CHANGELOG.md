@@ -147,6 +147,9 @@ AnonMouth（原「自动配口型」）从 **2026-10-08** 起步到 **2026-12-24
 - **移除「双关键帧」功能**：根因是粘土版前端把 kf_a/kf_b 存成 JSON 字符串，`gui.build_config` 把字符串逐字符转 float → `ValueError: could not convert string to float: '['`；旧 Tk 直传 list 未暴露。按用户决定不做修复直接删除：schema 分组/默认键、app.js 按钮与函数、build_config 解析、renderer 动画通道、只导嘴效果项、PRESET_KEYS 全部清理；`_merge_advanced` 丢弃旧设置 kf_* 键。
 - 参数面板 10 组 → 9 组（68 项）；只导嘴效果 9 → 8 项；README/官网/使用说明/草稿同步 removed。
 - 验证：用户 v3.18 旧设置（含 kf_enabled/kf_a）加载后不再报错、可正常出帧；`tools_smoke` 68 项全过。
+
+## 2026-12-25 · v3.20（候选，待测试后发布）
+- **修复发布版 GPU 渲染失效**：`build_clay_exe.py` 一直 `--exclude-module moderngl` 且未收集 `glcontext`，打包 exe 里 `import moderngl` 失败 → GPU 永远回退 CPU；改为 `--collect-all moderngl`、`--collect-all glcontext` 并去掉排除。打包 exe 实测 `[GPU] OpenGL 合成 + 编码器 h264_nvenc`、GPU 管线完成；源码同样正常。README/requirements 同步说明 GPU 已内置（仅 MP4 且无背景图）。
 ---
 
 ## 附：Git 标签与发布对照

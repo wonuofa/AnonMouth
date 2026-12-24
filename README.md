@@ -3,7 +3,7 @@
 **给立绘 / 手书 / 解说用的高精细度、参数全开的自动对口型动画工具。**
 一张立绘 + 一套口型图 + 乐谱（或字幕 / 台词文本），直接生成逐帧对口型动画。不用建模、不用逐帧 K 嘴；但口型时序、逐音符口型、每一层动画和每一条工程参数映射，都摊开给你调。
 
-**最新版本：v3.19（2026-12-25）**
+**最新版本：v3.20（2026-12-25）**
 [发布页](https://github.com/wonuofa/AnonMouth/releases) · [在线主页](https://wonuofa.github.io/AnonMouth/) · [素材准备说明](docs/素材准备说明.md)
 
 ---
@@ -42,11 +42,11 @@
 ## 下载
 
 - **Windows 10/11 64 位免安装包**（推荐）：
-  [AnonMouth_v3.19_win64.zip](https://github.com/wonuofa/AnonMouth/releases/download/v3.19/AnonMouth_v3.19_win64.zip)（约 64 MB）
+  [AnonMouth_v3.20_win64.zip](https://github.com/wonuofa/AnonMouth/releases/download/v3.20/AnonMouth_v3.20_win64.zip)（约 64 MB）
   解压后双击 **`AnonMouth.exe`**。
   - 设置、拖入的素材、日志都落在 **exe 同目录**（`.lipsync_gui.json` / `.uploads` / `.logs`），请放在可写目录，不要放 `Program Files`。
   - Windows 10/11 自带 Microsoft Edge 时使用无地址栏应用窗口；没有 Edge 会用默认浏览器打开。
-- **旧版**：v3.18 及更早（其中 `v2.0` 及以前为 Tk 旧界面）功能较少、不再更新，请直接下载最新版 v3.19。
+- **旧版**：v3.19 及更早（其中 `v2.0` 及以前为 Tk 旧界面）功能较少、不再更新，请直接下载最新版 v3.20。
 - **旧 Tk 界面源码**：保存在 `legacy-tk` 分支 / 标签 `legacy-tk-v49`，仅作回滚参考，不再维护。
 
 ## 它解决什么
@@ -248,7 +248,7 @@ AnonMouth/
 
 ## 文档
 
-- [开发时间线与更新日志（CHANGELOG）](CHANGELOG.md) —— 2026-10-08 → 12-24 完整迭代记录：旧 Tk v1–v53、粘土版 v0.1–v3.19、两套版本编号说明
+- [开发时间线与更新日志（CHANGELOG）](CHANGELOG.md) —— 2026-10-08 → 12-24 完整迭代记录：旧 Tk v1–v53、粘土版 v0.1–v3.20、两套版本编号说明
 - [素材准备说明](docs/素材准备说明.md) —— 第一次用先看这个：立绘/口型/乐谱/音频怎么准备
 - [功能清单与开发记录](docs/功能清单_桌面端.md) —— 每个版本的改动、根因与验证数据
 - 设计稿（历史讨论）：[工程文件解析](docs/design/方案_工程文件解析.md) · [重名检测与同元音变体](docs/design/方案_重名检测与同元音变体.md) · [AE 接入](docs/design/方案_AE接入.md)
@@ -260,7 +260,7 @@ AnonMouth/
 2. **不支持把整个文件夹拖进窗口**（浏览器拿不到文件夹内路径）：请用「① 选择项目文件夹」或逐个选/拖文件。
 3. **只导出嘴仅限贴嘴模式**：整图切换时嘴和身体在同一张图里，无法导出独立嘴层。
 4. **MP4 不支持透明通道**：要真透明请用透明 MOV；MP4 绿幕底用于抠像。
-5. **WebM 透明不可靠**、GPU 渲染仅对 MP4 有效且为实验性（失败自动回退 CPU），透明 MOV 走 CPU。
+5. **WebM 透明不可靠**；GPU 渲染已随发布包内置 moderngl/glcontext：仅 **MP4 且未设背景图** 时走 GPU（OpenGL 合成 + NVENC/QSV/AMF 硬编，不可用自动回退 CPU），透明 MOV / 只导嘴走 CPU。
 6. 没有 mesh 变形 / 骨骼 / 转身绑定：只有整体变换 + 口型切换；需要更细腻表演请配合 AE/Live2D 使用（本工具提供嘴部动画素材）。
 7. 仓库**不附带任何示例立绘/音频/乐谱**，请使用你有权使用的素材；图标角色为千早爱音（BanG Dream! It's MyGO!!!!!），本工具为非官方同人工具，与官方无关。
 8. 反馈 / 吐槽 / 扩列 / 同好：wonuofa@qq.com
