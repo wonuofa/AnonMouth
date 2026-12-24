@@ -162,7 +162,7 @@ AnonMouth（原「自动配口型」）从 **2026-10-08** 起步到 **2026-12-24
 - **修复整图切换眨眼立绘错位**：`lipsync/renderer.py` 的 `Assets` 载入嘴/口型素材时默认裁掉透明边（`trim=True`），整图切换模式下 `mouths`（张嘴整图）被裁、`closed_eye`（闭眼整图）没裁 → 眨眼时两张图按各自尺寸居中/贴底，整体偏移（用户素材实测偏 30px/22px）。现在整图切换保留全部整图原始画布，张嘴/闭嘴/闭眼共用同一坐标系；贴嘴模式小嘴图裁边逻辑不变。
 - 验证：用用户 v3.21 设置与整图素材实测张嘴帧与眨眼帧差异只在脸部区域（不再整身偏移），`Assets.mouths["A"].size == closed_eye["A"].size == (1124,1080)`；`tools_smoke.py` 新增 3 项（整图构建、保留原始画布、眨眼位置/尺寸一致）→ **76 项全过**；Playwright 用用户 24 句 SRT 实测「字幕时间轴」点击 25% → t=23.393（=93.57×0.25）、拖 80%→10% → 9.357、音节带拖动 15%→75% → 5.17、点字仍弹编辑框，无 JS 报错。
 
-## 2026-12-25 · v3.23（候选，待测试后发布）
+## 2026-12-25 · v3.23（正式发布）
 - **修复拖入立绘后提示「后台已断开」且反复操作无效**：一次拖入多张整图（15 张）时，旧 `handleDrop` 是「上传一张 → 立刻 `apply_group` → 再传下一张」；最先传到的往往是「睁眼张嘴U2」而非基础立绘，`detect_flex_groups` 返回 `character=None` 的残缺组，`apply_group` 的 `Path(g["character"])` 抛 `TypeError` → 接口返回 HTTP 500。
 - 前端 `api()` 以前只要 HTTP 非 2xx 就 `backendGone()`：置永久 `BACKEND_DEAD=true`、禁用所有按钮、显示「后台已断开」，之后连正常接口也全部拒绝（所以反复开关都没用，只能重开）。现在 HTTP 4xx/5xx 只透出后端 JSON 里的 error（返回 `{ok:false,error}`），不再判死；只有真正网络失败/响应体损坏才 `backendGone()`。
 - 后端 `apply_group`：`group_from_file` 返回的组若缺 `character`（不完整组）按普通单张立绘处理（`grouped:false, single:true`），不再抛异常。
