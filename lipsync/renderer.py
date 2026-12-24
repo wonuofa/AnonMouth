@@ -56,7 +56,9 @@ class Assets:
 
         self.mouths: dict[str, Image.Image] = {}
         _mcfg = cfg.get("mouth") or {}
-        _trim = bool(_mcfg.get("trim", True))
+        # 整图切换：每个口型/闭眼都是一张完整立绘，必须保留原始画布（不能裁透明边），
+        # 否则张嘴图被裁、闭眼图没裁，眨眼时两者按各自尺寸居中/贴底 → 立绘跳位。
+        _trim = bool(_mcfg.get("trim", True)) and str(_mcfg.get("mode", "overlay")) != "swap"
         for name, path in cfg["mouth"]["shapes"].items():
             if not Path(path).exists():
                 raise FileNotFoundError(f"找不到口型素材 {name}: {path}")

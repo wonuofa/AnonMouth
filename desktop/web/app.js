@@ -1021,10 +1021,15 @@ function textPhrases() {
 
 function phraseAtTime(t) {
   const ps = textPhrases();
-  for (let i = 0; i < ps.length; i++) {
-    if (t >= ps[i].start && t < ps[i].end) return i;
+  if (!ps.length) return -1;
+  // 落在句间空隙/前奏/尾奏时归到最近的前一句（而不是返回 -1），
+  // 这样拖动进度条到字幕间隙时高亮句也会跟着走，不会停在旧句上
+  let lo = 0, hi = ps.length - 1, best = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (ps[mid].start <= t) { best = mid; lo = mid + 1; } else hi = mid - 1;
   }
-  return -1;
+  return best;
 }
 
 function textGeometry() {
@@ -1091,7 +1096,7 @@ function drawTextStrip(g, W, H) {
   if (!geo) return;
   const { innerL, innerR, innerW, ovTop, ovH, pi, P, mapFull, mapT } = geo;
 
-  // ---- 顶部：全曲句条（点它换句） ----
+  // ---- 顶部：全曲句条 / 进度条（点或拖动它自由跳转，当前句自动跟着走） ----
   ps.forEach((p, i) => {
     const x0 = mapFull(p.start);
     const x1 = mapFull(p.end);
@@ -1127,7 +1132,7 @@ function drawTextStrip(g, W, H) {
   g.textAlign = 'left';
   g.fillText(`第 ${pi + 1} / ${ps.length} 句 · ${(P.end - P.start).toFixed(2)}s`, innerL, ribbonY - 7);
   g.textAlign = 'right';
-  g.fillText('点上面的句条换句', innerR, ribbonY - 7);
+  g.fillText('点 / 拖上方进度条自由跳转 · 点字改口型', innerR, ribbonY - 7);
 
   g.fillStyle = '#fbf4f8';
   pathRoundRect(g, innerL, ribbonY, innerW, ribbonH, Math.min(14, ribbonH / 3));
@@ -1856,7 +1861,27 @@ function bind() {
     if (!S.meta) return;
     pause();
     if (isTextMode()) {
-      S.textDown = { x: e.clientX, y: e.clientY };
+      const geo = textGeometry();
+      const rect = roll.getBoundingClientRect();
+      const y = e.clientY - rect.top;
+      let zone = 'body';
+      if (geo && geo.P) {
+        if (y >= geo.ovTop - 6 && y <= geo.ovTop + geo.ovH + 6) zone = 'bar';
+        else if (y < geo.ribbonY - 4 || y > geo.ribbonY + geo.ribbonH + 4) zone = 'body';
+        else zone = 'ribbon';
+      }
+      S.textDown = { x: e.clientX, y: e.clientY, zone, moved: false, id: e.pointerId };
+      try { roll.setPointerCapture(e.pointerId); } catch (err) { }
+      if (zone === 'bar' || zone === 'body') {
+        // 顶部进度条 / 时间轴空白处：按下就跳到鼠标所在时间，按住拖动连续跳转
+        hideNoteEdit();
+        const geo2 = textGeometry();
+        if (geo2 && geo2.P) {
+          const rect2 = roll.getBoundingClientRect();
+          const x = Math.max(0, Math.min(geo2.innerW, e.clientX - rect2.left - geo2.innerL));
+          seek((x / geo2.innerW) * geo2.dur);
+        }
+      }
       return;
     }
     const r = rollRange();
@@ -1864,7 +1889,28 @@ function bind() {
     try { roll.setPointerCapture(e.pointerId); } catch (err) { }
   });
   roll.addEventListener('pointermove', (e) => {
-    if (isTextMode()) return;
+    if (isTextMode()) {
+      const d = S.textDown;
+      if (!d) return;
+      const dx = e.clientX - d.x, dy = e.clientY - d.y;
+      const geo = textGeometry();
+      if (!geo || !geo.P) return;
+      const rect = roll.getBoundingClientRect();
+      const x = Math.max(0, Math.min(geo.innerW, e.clientX - rect.left - geo.innerL));
+      if (d.zone === 'bar' || d.zone === 'body') {
+        if (!d.moved && Math.abs(dx) + Math.abs(dy) < 2) return;
+        d.moved = true;
+        seek((x / geo.innerW) * geo.dur);        // 全曲进度条：自由拖动跳转
+        return;
+      }
+      if (d.zone === 'ribbon') {
+        if (!d.moved && Math.abs(dx) < 6) return;
+        d.moved = true;                           // 在音节带上拖动 = 当前句内拖动跳转
+        hideNoteEdit();
+        seek(geo.P.start + (x / geo.innerW) * (geo.P.end - geo.P.start));
+      }
+      return;
+    }
     if (!rollDrag) return;
     const dx = e.clientX - rollDrag.x;
     if (!rollDrag.moved && Math.abs(dx) < 5) return;
@@ -1883,24 +1929,19 @@ function bind() {
     if (isTextMode()) {
       const d = S.textDown;
       S.textDown = null;
-      if (!d || Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 6) return;
-      const pi = textPhraseAtPoint(e.clientX, e.clientY);
-      if (pi >= 0) {
-        S.textPhrase = pi;
+      if (!d) return;
+      try { roll.releasePointerCapture(d.id); } catch (err) { }
+      if (d.zone === 'bar' || d.zone === 'body') return;  // 进度条：按下/拖动时已跳转
+      if (d.moved) return;                                 // 拖动跳转完，不弹编辑框
+      if (d.zone === 'ribbon') {
+        const note = textNoteAt(e.clientX, e.clientY);
+        if (note) { openNoteEdit(note, e.clientX, e.clientY); return; }
         hideNoteEdit();
-        const p = textPhrases()[pi];
-        if (p) seek(p.start + 0.001);
-        return;
-      }
-      const note = textNoteAt(e.clientX, e.clientY);
-      if (note) { openNoteEdit(note, e.clientX, e.clientY); return; }
-      hideNoteEdit();
-      const geo = textGeometry();
-      if (geo && geo.P) {
-        const rect = roll.getBoundingClientRect();
-        const y = e.clientY - rect.top;
-        if (y >= geo.ribbonY && y <= geo.ribbonY + geo.ribbonH) {
-          seek(geo.timeAtX(e.clientX - rect.left));
+        const geo = textGeometry();
+        if (geo && geo.P) {
+          const rect = roll.getBoundingClientRect();
+          const x = Math.max(0, Math.min(geo.innerW, e.clientX - rect.left - geo.innerL));
+          seek(geo.P.start + (x / geo.innerW) * (geo.P.end - geo.P.start));
         }
       }
       return;
@@ -1913,6 +1954,7 @@ function bind() {
     if (note) openNoteEdit(note, e.clientX, e.clientY);
     else { hideNoteEdit(); seek(rollTimeAt(e.clientX)); }
   });
+  roll.addEventListener('pointercancel', () => { S.textDown = null; });
   roll.addEventListener('wheel', (e) => {
     if (!S.meta) return;
     if (isTextMode()) return;      // 文本模式：让页面正常滚动，不抢滚轮
@@ -2731,7 +2773,7 @@ function applyMetaExtras(m) {
   const rh = $('#roll-hint');
   if (rh) {
     rh.textContent = isTxt
-      ? '点上面的句条换句 · 点音节块改口型/眼睛 · 空格播放'
+      ? '点/拖上方进度条自由跳转 · 点音节块改口型/眼睛 · 空格播放'
       : '滚轮平移 · Ctrl+滚轮 横向缩放 · Alt+滚轮 纵向缩放 · 双击音符编辑';
   }
   ['#roll-zoom-in', '#roll-zoom-out'].forEach((id) => {

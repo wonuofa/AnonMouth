@@ -514,7 +514,55 @@ def main() -> int:
               and any(abs(s[0] - 0.5) < 1e-3 and s[2] == "A"
                       for s in (m_ov.get("segments") or [])))
         api.clear_overrides()
-        api.set_spec({"subtitle": None})
+
+        # ⑮ 整图切换眨眼对齐：所有整图保留原始画布（不能只裁张嘴图、不裁闭眼图）
+        from PIL import Image, ImageDraw
+        sw_dir = tmp / "swap_assets"
+        sw_dir.mkdir(exist_ok=True)
+
+        def _swap_img(name, eye_closed):
+            im = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            d.rectangle([20, 20, 180, 180], fill=(220, 220, 230, 255))       # 身体（同位置）
+            d.rectangle([80, 100, 120, 140], fill=(230, 90, 110, 255))       # 嘴（同位置）
+            if eye_closed:
+                d.rectangle([60, 60, 100, 80], fill=(40, 40, 80, 255))       # 闭眼区域
+            else:
+                d.rectangle([60, 60, 100, 80], fill=(245, 245, 245, 255))    # 睁眼区域
+            fp = sw_dir / name
+            im.save(fp)
+            return str(fp)
+
+        open_base = _swap_img("base_open.png", False)
+        closed_base = _swap_img("base_closed.png", True)
+        open_a = _swap_img("open_a.png", False)
+        closed_a = _swap_img("closed_a.png", True)
+        api.set_spec({"subtitle": str(srt), "midi": None, "text_mode": False,
+                      "mode": "swap", "character": open_base,
+                      "full_shapes": {"closed": open_base, "A": open_a},
+                      "closed_eye_shapes": {"closed": closed_base, "A": closed_a},
+                      "mouth": str(sw_dir)})
+        b_sw = api.build(force=True)
+        cfg_sw = api.BASE.get("cfg") or {}
+        check("整图切换构建成功", "error" not in b_sw and cfg_sw.get("mouth", {}).get("mode") == "swap",
+              str(b_sw.get("error") or ""))
+        from lipsync.renderer import Assets, plan_frame
+        from lipsync.timeline import Timeline
+        if "error" not in b_sw:
+            asw = Assets(cfg_sw)
+            check("整图切换保留原始画布（张嘴图不被裁透明边）",
+                  asw.mouths.get("A").size == (200, 200)
+                  and asw.closed_eye.get("A").size == (200, 200),
+                  f"open={asw.mouths.get('A').size} closed_eye={asw.closed_eye.get('A').size}")
+            tl_sw = Timeline(intervals=[(0.0, 10.0, "A")], default_shape="closed")
+            _bg1, sp_open = plan_frame(asw, cfg_sw, tl_sw, 1.0, [])
+            _bg2, sp_bl = plan_frame(asw, cfg_sw, tl_sw, 1.0, [(0.0, 20.0)])
+            s_open = next(x for x in sp_open if str(x[0]).startswith("swap:"))
+            s_bl = next(x for x in sp_bl if str(x[0]).startswith("swapce:"))
+            check("整图切换眨眼帧与原立绘位置/尺寸完全一致",
+                  tuple(s_open[2:6]) == tuple(s_bl[2:6]),
+                  f"open={s_open[2:6]} blink={s_bl[2:6]}")
+        api.set_spec({"subtitle": None, "mode": "overlay"})
     finally:
         try:
             os.chdir(str(ROOT))
