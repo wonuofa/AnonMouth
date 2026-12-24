@@ -10,5 +10,5 @@ window.SITE_CONFIG = {
   // 本地视频封面（可选）
   demoPoster: "icon.png",
   // 网盘下载链接（网盘 / 镜像 / 直链）
-  mirrorUrl: "https://pan.baidu.com/s/1cnYU44BmEhfzT9r4R1qwwA?pwd=anon",
+  mirrorUrl: "https://pan.baidu.com/s/1tecyiQdNB5Cb2zpF4I7Tug?pwd=krsk",
 };

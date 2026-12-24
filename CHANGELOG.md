@@ -129,7 +129,7 @@ AnonMouth（原「自动配口型」）从 **2026-10-08** 起步到 **2026-12-24
 - 整理开发时间线与本 CHANGELOG；补全 `docs/功能清单_桌面端.md` 的 v0.4–v1.9 空档与版本号说明。
 - **v3.14（里程碑）逐个手动导入**：顶部新增「逐个手动导入」按钮；弹窗按「睁眼立绘（必选）/ 闭眼立绘（可选）/ a、i、u、e、o、闭嘴 / 变体 a2–o2（可选）」排开，每项可单独指定图片；支持贴嘴模式（小嘴图）与整图切换（完整立绘）。手动槽位单独存在 `spec["manual"]`，原自动识别逻辑不变；重新用「选择项目文件夹」或普通素材按钮会自动清除手动指定回到自动识别。`tools_smoke.py` 扩到 64 项全过；Playwright 端到端实测弹窗与保存正常。
 - **v3.14 发布（里程碑）**：重新打包 `dist/AnonMouth.exe` 与 `AnonMouth_v3.14_win64.zip`，GitHub Release v3.14 上线；README / 官网 / 功能清单 / 素材准备说明同步升到 v3.14；官网 GitHub 下载链接指向 v3.14，百度网盘按钮同步换成 v3.14 新分享链接（提取码 `anon`）。
-- **v3.15 修复发布打包缺依赖（里程碑）**：v3.14 打包 exe 缺 `cmudict` 的 data 词典与 dist-info 元数据，英文路径报「解析英文需要 cmudict」；`build_clay_exe.py` 改 `--collect-all cmudict` 并显式收集 pypinyin/pykakasi/mido/sounddevice/yaml；新增 `tools_verify_release.py`（真实启动打包 exe 测中/日/英文文本、手动槽位、音频、预览帧、完整 MP4 导出）；重打 `AnonMouth_v3.15_win64.zip`、发布 Release v3.15，官网/README/文档同步升到 v3.15。
+- **v3.15 修复发布打包缺依赖（里程碑）**：v3.14 打包 exe 缺 `cmudict` 的 data 词典与 dist-info 元数据，英文路径报「解析英文需要 cmudict」；`build_clay_exe.py` 改 `--collect-all cmudict` 并显式收集 pypinyin/pykakasi/mido/sounddevice/yaml；新增 `tools_verify_release.py`（真实启动打包 exe 测中/日/英文文本、手动槽位、音频、预览帧、完整 MP4 导出）；重打 `AnonMouth_v3.15_win64.zip`、发布 Release v3.15，官网/README/文档同步升到 v3.15。 百度网盘按钮同步换成 v3.15 新分享链接（提取码 `krsk`）。
 - **官网页脚补声明与致谢**：加「本软件由沃のfa监工deepseek开发，99% aicoding 介意的自行回避」，并署名粘土拟态视觉风格来源 [StyleKit · 粘土拟态](https://www.stylekit.top/zh/styles/claymorphism)（作者 AnxForever，MIT License）。
 
 ---
