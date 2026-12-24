@@ -39,9 +39,17 @@ def main() -> int:
         "--add-data", f"{ROOT / 'README.md'};.",
         # ffmpeg（透明 MOV / 合成音频都靠它）
         "--add-binary", f"{ff};imageio_ffmpeg/binaries",
-        # 中文/日文读音数据
+        # 读音词典与数据：缺任何一项，打包版都会在「中文 / 日文 / 英文」文本解析时报缺依赖
+        # cmudict 导入时会读 importlib.metadata 版本并加载 data/cmudict.dict →
+        # 必须同时带模块、data 和 dist-info（--collect-all 一次给全）；
+        # 以前只漏了它，界面报「解析英文需要 cmudict，请先 pip install cmudict」。
+        "--collect-all", "cmudict",
         "--collect-data", "pypinyin",
         "--collect-data", "pykakasi",
+        "--collect-submodules", "mido",
+        "--collect-all", "sounddevice",
+        "--hidden-import", "yaml",
+        "--hidden-import", "mido",
         "--collect-submodules", "lipsync",
         "--hidden-import", "desktop.api",
         "--hidden-import", "desktop.schema",
