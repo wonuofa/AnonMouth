@@ -261,3 +261,8 @@ AnonMouth/
 6. 没有 mesh 变形 / 骨骼 / 转身绑定：只有整体变换 + 口型切换；需要更细腻表演请配合 AE/Live2D 使用（本工具提供嘴部动画素材）。
 7. 仓库**不附带任何示例立绘/音频/乐谱**，请使用你有权使用的素材；图标角色为千早爱音（BanG Dream! It's MyGO!!!!!），本工具为非官方同人工具，与官方无关。
 8. 反馈 / 吐槽 / 扩列 / 同好：wonuofa@qq.com
+
+## 致谢与声明
+
+- 界面视觉风格参考（粘土拟态 Claymorphism）：[StyleKit](https://www.stylekit.top/zh/styles/claymorphism)，作者 [AnxForever](https://github.com/AnxForever/stylekit)，MIT License。
+- 本软件由沃のfa监工deepseek开发，99% aicoding 介意的自行回避。
