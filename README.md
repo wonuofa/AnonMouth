@@ -3,7 +3,7 @@
 **给立绘 / 手书 / 解说用的高精细度、参数全开的自动对口型动画工具。**
 一张立绘 + 一套口型图 + 乐谱（或字幕 / 台词文本），直接生成逐帧对口型动画。不用建模、不用逐帧 K 嘴；但口型时序、逐音符口型、每一层动画和每一条工程参数映射，都摊开给你调。
 
-**最新版本：v3.15（2026-12-24）**
+**最新版本：v3.16（2026-12-24）**
 [发布页](https://github.com/wonuofa/AnonMouth/releases) · [在线主页](https://wonuofa.github.io/AnonMouth/) · [素材准备说明](docs/素材准备说明.md)
 
 ---
@@ -43,11 +43,11 @@
 ## 下载
 
 - **Windows 10/11 64 位免安装包**（推荐）：
-  [AnonMouth_v3.15_win64.zip](https://github.com/wonuofa/AnonMouth/releases/download/v3.15/AnonMouth_v3.15_win64.zip)（约 64 MB）
+  [AnonMouth_v3.16_win64.zip](https://github.com/wonuofa/AnonMouth/releases/download/v3.16/AnonMouth_v3.16_win64.zip)（约 64 MB）
   解压后双击 **`AnonMouth.exe`**。
   - 设置、拖入的素材、日志都落在 **exe 同目录**（`.lipsync_gui.json` / `.uploads` / `.logs`），请放在可写目录，不要放 `Program Files`。
   - Windows 10/11 自带 Microsoft Edge 时使用无地址栏应用窗口；没有 Edge 会用默认浏览器打开。
-- **旧版**：v3.14 及更早（其中 `v2.0` 及以前为 Tk 旧界面）功能较少、不再更新，请直接下载最新版 v3.15。
+- **旧版**：v3.15 及更早（其中 `v2.0` 及以前为 Tk 旧界面）功能较少、不再更新，请直接下载最新版 v3.16。
 - **旧 Tk 界面源码**：保存在 `legacy-tk` 分支 / 标签 `legacy-tk-v49`，仅作回滚参考，不再维护。
 
 ## 它解决什么
@@ -249,7 +249,7 @@ AnonMouth/
 
 ## 文档
 
-- [开发时间线与更新日志（CHANGELOG）](CHANGELOG.md) —— 2026-10-08 → 12-24 完整迭代记录：旧 Tk v1–v53、粘土版 v0.1–v3.15、两套版本编号说明
+- [开发时间线与更新日志（CHANGELOG）](CHANGELOG.md) —— 2026-10-08 → 12-24 完整迭代记录：旧 Tk v1–v53、粘土版 v0.1–v3.16、两套版本编号说明
 - [素材准备说明](docs/素材准备说明.md) —— 第一次用先看这个：立绘/口型/乐谱/音频怎么准备
 - [功能清单与开发记录](docs/功能清单_桌面端.md) —— 每个版本的改动、根因与验证数据
 - 设计稿（历史讨论）：[工程文件解析](docs/design/方案_工程文件解析.md) · [重名检测与同元音变体](docs/design/方案_重名检测与同元音变体.md) · [AE 接入](docs/design/方案_AE接入.md)

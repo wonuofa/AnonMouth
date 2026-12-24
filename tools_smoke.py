@@ -392,10 +392,10 @@ def main() -> int:
         api.set_text("", False)
 
         # ⑫ 逐个手动导入（spec["manual"]，不改自动识别）
-        mdir = folder / "口型"
-        if not mdir.is_dir():
-            mdir = folder
-        found = api._mouth_shapes_in(mdir)
+        # 优先用 .uploads/口型；空目录时回退到根目录（临时副本会带上空的 口型/ 目录）
+        found = api._mouth_shapes_in(folder / "口型") if (folder / "口型").is_dir() else {}
+        if not found:
+            found = api._mouth_shapes_in(folder)
         pick = {}
         for k, v in found.items():
             base = k.rstrip("0123456789")

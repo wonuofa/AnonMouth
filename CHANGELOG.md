@@ -124,13 +124,14 @@ AnonMouth（原「自动配口型」）从 **2026-10-08** 起步到 **2026-12-24
 - **发布（里程碑）**：整理独立打包版 `dist/AnonMouth.exe` 与 `AnonMouth_v3.13_win64.zip`（约 64MB），旧版归档到 `dist/_旧版归档/`；GitHub Release v3.13 上线。
 - **官网**：重写 README，文档归位 `docs/`，GitHub Pages 项目主页上线（https://wonuofa.github.io/AnonMouth/ ）；主页接入两条 B 站演示视频（BV17mCmzZEor、BV1WPWU6MEng），加百度网盘下载按钮（提取码 krsk），文案改为「高精细度、参数全开」；修复页面缓存读旧配置。
 
-## 2026-12-24 · 文案改稿、官网完善、v3.14 与 v3.15
+## 2026-12-24 · 文案改稿、官网完善、v3.14 / v3.15 / v3.16
 - 同步可编辑 Word 改稿 3 处：精细区副标题加「一键快速出片」与括号吐槽、整图目录补口型变体备注、页脚加联系邮箱 `wonuofa@qq.com`；括号句按 Word 格式做成 `#bfbfbf` 减淡 + 斜体 + 删除线。
 - 整理开发时间线与本 CHANGELOG；补全 `docs/功能清单_桌面端.md` 的 v0.4–v1.9 空档与版本号说明。
 - **v3.14（里程碑）逐个手动导入**：顶部新增「逐个手动导入」按钮；弹窗按「睁眼立绘（必选）/ 闭眼立绘（可选）/ a、i、u、e、o、闭嘴 / 变体 a2–o2（可选）」排开，每项可单独指定图片；支持贴嘴模式（小嘴图）与整图切换（完整立绘）。手动槽位单独存在 `spec["manual"]`，原自动识别逻辑不变；重新用「选择项目文件夹」或普通素材按钮会自动清除手动指定回到自动识别。`tools_smoke.py` 扩到 64 项全过；Playwright 端到端实测弹窗与保存正常。
 - **v3.14 发布（里程碑）**：重新打包 `dist/AnonMouth.exe` 与 `AnonMouth_v3.14_win64.zip`，GitHub Release v3.14 上线；README / 官网 / 功能清单 / 素材准备说明同步升到 v3.14；官网 GitHub 下载链接指向 v3.14，百度网盘按钮同步换成 v3.14 新分享链接（提取码 `anon`）。
 - **v3.15 修复发布打包缺依赖（里程碑）**：v3.14 打包 exe 缺 `cmudict` 的 data 词典与 dist-info 元数据，英文路径报「解析英文需要 cmudict」；`build_clay_exe.py` 改 `--collect-all cmudict` 并显式收集 pypinyin/pykakasi/mido/sounddevice/yaml；新增 `tools_verify_release.py`（真实启动打包 exe 测中/日/英文文本、手动槽位、音频、预览帧、完整 MP4 导出）；重打 `AnonMouth_v3.15_win64.zip`、发布 Release v3.15，官网/README/文档同步升到 v3.15。 百度网盘按钮同步换成 v3.15 新分享链接（提取码 `krsk`）。
 - **官网页脚补声明与致谢**：加「本软件由沃のfa监工deepseek开发，99% aicoding 介意的自行回避」，并署名粘土拟态视觉风格来源 [StyleKit · 粘土拟态](https://www.stylekit.top/zh/styles/claymorphism)（作者 AnxForever，MIT License）。
+- **v3.16 修复首次打开后变换框不出现（里程碑）**：`prepare()` 缺素材时用 `scr.innerHTML = ...` 重写预览区，把 `#cbox` / `#mbox` 两个变换框 DOM 一并删掉；首次打开空项目后在同一次会话里再加载素材，预览能出图但「调整嘴巴 / 调整立绘」的框永远弹不出来（发布版首次使用 100% 触发）。改为只更新 `.placeholder` 文本、保留变换框节点；同步修复：文字「调整立绘 / 调整背景 / 调整嘴巴」也可点开关；整图切换模式点调整嘴巴会明确提示「没有独立嘴巴层」；`refreshMouthBox` 失败不再静默。空项目→加载素材→点开关/文字/「选中嘴巴」按钮，全部能弹出变换框。
 
 ---
 
@@ -144,6 +145,7 @@ AnonMouth（原「自动配口型」）从 **2026-10-08** 起步到 **2026-12-24
 | `v3.11`（Release，旧版） | 2026-12-14 | `8e8e920` | 粘土版 v3.11 |
 | `v3.13`（Release，旧版） | 2026-12-23 | `a48cda9` | 只导嘴门槛 + MOV/MP4 + AnonMouth 命名 |
 | `v3.14`（Release，旧版） | 2026-12-24 | `bc4d2e3` | 逐个手动导入（打包缺 cmudict 数据） |
-| `v3.15`（Release） | 2026-12-24 | 本次发布 | 当前最新版：补齐打包依赖（cmudict 等） |
+| `v3.15`（Release，旧版） | 2026-12-24 | `7feb742` | 补齐打包依赖（cmudict 等） |
+| `v3.16`（Release） | 2026-12-24 | 本次发布 | 当前最新版：修复首次打开后变换框不出现 |
 
 粘土版 `v0.1–v1.9`、`v2.0–v3.10`、`v3.12` 未打独立 tag / 发 Release，但均有对应 Git 提交与说明。

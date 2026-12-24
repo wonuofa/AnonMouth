@@ -694,10 +694,22 @@ async function prepare() {
     S.duration = 0;
     setStatus('素材不足：' + (m.error || '缺文件'), 'bad');
     const scr = $('#screen');
-    scr.innerHTML = '<div class="placeholder">' +
-      '还差素材：' + (m.error || '需要立绘 + 口型 + 台词（或乐谱）') + '</div>';
-    const ph = scr.querySelector('.placeholder');
-    if (ph && !S.spec.midi && !S.spec.subtitle) {
+    // 注意：这里绝不能 scr.innerHTML = ... —— 那会把 #cbox / #mbox 一并删掉，
+    // 之后在同一页面里加载好素材，预览能出图但「调整立绘 / 调整嘴巴」的变换框
+    // 永远弹不出来（首次打开空项目时 100% 触发）。只更新占位提示本身。
+    const oldImg = scr.querySelector('img');
+    if (oldImg) oldImg.remove();
+    hideMBox();
+    hideCBox();
+    let ph = scr.querySelector('.placeholder');
+    if (!ph) {
+      ph = el('div', 'placeholder');
+      scr.insertBefore(ph, scr.firstChild);
+    }
+    ph.innerHTML = '';
+    ph.appendChild(document.createTextNode(
+      '还差素材：' + (m.error || '需要立绘 + 口型 + 台词（或乐谱）')));
+    if (!S.spec.midi && !S.spec.subtitle) {
       // 没有乐谱/字幕：把「粘贴台词」放在最显眼的占位区，作为主入口
       ph.appendChild(el('div', 'hint', '没有乐谱也可以：粘贴台词、选好音频就能对口型'));
       const btn = el('button', 'clay-btn small', '粘贴台词…');
@@ -729,6 +741,12 @@ async function prepare() {
   S.notes = m.notes || [];
   S.eyeOverrides = m.eye_overrides || [];
   S.mode = m.mode || 'overlay';
+  if (S.mode !== 'overlay' && S.mouthSel) {
+    S.mouthSel = false;
+    const msw = $('#mouthsel');
+    if (msw) msw.setAttribute('aria-checked', 'false');
+    hideMBox();
+  }
   S.textPhrases = m.text_phrases || [];
   S.textInfo = m.text_info || null;
   if (m.source === 'text') {
@@ -1608,13 +1626,7 @@ function bind() {
     scheduleApply(true);
   };
   const selMouth = $('#btn-select-mouth');
-  if (selMouth) selMouth.onclick = () => {
-    S.mouthSel = !S.mouthSel;
-    const sw = $('#mouthsel');
-    if (sw) sw.setAttribute('aria-checked', String(S.mouthSel));
-    if (S.mouthSel) { refreshMouthBox(); log('已出现变换框：拖 ✥ 移动，四角缩放，圆点旋转'); }
-    else { hideMBox(); api('save_settings'); }
-  };
+  if (selMouth) selMouth.onclick = () => setMouthSel(!S.mouthSel);
   const msc = $('#btn-mouth-scales');
   if (msc) msc.onclick = openShapes;
 
@@ -2261,14 +2273,54 @@ function hideMBox() {
   if (b) b.classList.add('hidden');
 }
 
+function setMouthSel(on) {
+  if (on && S.mode !== 'overlay') {
+    S.mouthSel = false;
+    const sw0 = $('#mouthsel');
+    if (sw0) sw0.setAttribute('aria-checked', 'false');
+    hideMBox();
+    log('整图切换模式没有独立嘴巴层：要调整嘴巴请先切回「贴嘴模式」');
+    setStatus('整图切换模式不能单独调嘴巴', 'warn');
+    return;
+  }
+  S.mouthSel = !!on;
+  if (S.mouthSel) {                   // 三个模式互斥，避免框叠在一起点不到
+    if (S.charSel) {
+      S.charSel = false;
+      const cs = $('#charsel');
+      if (cs) cs.setAttribute('aria-checked', 'false');
+      hideCBox();
+    }
+    if (S.bgSel) {
+      S.bgSel = false;
+      const bs = $('#bgsel');
+      if (bs) bs.setAttribute('aria-checked', 'false');
+      setBgPanning(false);
+    }
+  }
+  const sw = $('#mouthsel');
+  if (sw) sw.setAttribute('aria-checked', String(S.mouthSel));
+  if (S.mouthSel) {
+    refreshMouthBox();
+    log('已出现变换框：拖 ✥ 移动，四角缩放，圆点旋转');
+  } else {
+    hideMBox();
+    api('save_settings');
+  }
+}
+
 async function refreshMouthBox() {
   if (!S.meta || S.mode !== 'overlay' || S.playing || !S.mouthSel) { hideMBox(); return; }
   const img = $('#screen img');
   if (!img || !img.naturalWidth) { hideMBox(); return; }
   const w = S.frameW || img.naturalWidth;
   let r;
-  try { r = await api('mouthbox', { t: S.t, w }); } catch (e) { return; }
-  if (!r.ok || !r.rect) { hideMBox(); return; }
+  try { r = await api('mouthbox', { t: S.t, w }); } catch (e) { hideMBox(); return; }
+  if (!r.ok || !r.rect) {
+    hideMBox();
+    if (r && r.error) log('嘴巴变换框取不到位置：' + r.error);
+    return;
+  }
   // 布局可能刚变过（侧栏长高会把预览挤小），量尺寸放进下一帧，量到的才是最终位置
   requestAnimationFrame(() => placeMouthBox(r));
   setTimeout(() => { if (S.meta) placeMouthBox(r); }, 160);
@@ -2290,6 +2342,7 @@ function placeMouthBox(r) {
   S.mouthBox = { rect: r.rect, canvas: r.canvas, k, ox, oy, rot };
 
   const box = $('#mbox');
+  if (!box) return;
   const bwPx = bw * k, bhPx = bh * k;
   const boxW = Math.max(30, bwPx), boxH = Math.max(26, bhPx);
   let left = ox + (cx - bw / 2) * k - (boxW - bwPx) / 2;
@@ -2548,23 +2601,7 @@ function bindExtra() {
   bindChar();
   bindBg();
   bindDrop();
-  $('#mouthsel').onclick = () => {
-    S.mouthSel = !S.mouthSel;
-    if (S.mouthSel) {                   // 三个模式互斥，避免框叠在一起点不到
-      if (S.charSel) {
-        S.charSel = false;
-        $('#charsel').setAttribute('aria-checked', 'false');
-        hideCBox();
-      }
-      if (S.bgSel) {
-        S.bgSel = false;
-        $('#bgsel').setAttribute('aria-checked', 'false');
-        setBgPanning(false);
-      }
-    }
-    $('#mouthsel').setAttribute('aria-checked', String(S.mouthSel));
-    if (S.mouthSel) refreshMouthBox(); else { hideMBox(); api('save_settings'); }
-  };
+  $('#mouthsel').onclick = () => setMouthSel(!S.mouthSel);
   $('#bgsel').onclick = () => {
     S.bgSel = !S.bgSel;
     if (S.bgSel) {
@@ -2632,6 +2669,15 @@ function bindExtra() {
     if (cur) await nudgeRot(-cur);
     api('save_settings');
   };
+  // 右侧三个开关的文字标签也当作点击区域（很多人会直接点「调整嘴巴」四个字）
+  document.querySelectorAll('.side-tool').forEach((row) => {
+    const sw = row.querySelector('.clay-switch');
+    const hint = row.querySelector('.hint');
+    if (!sw || !hint) return;
+    hint.style.cursor = 'pointer';
+    hint.title = '点击开关：' + hint.textContent.trim();
+    hint.addEventListener('click', () => sw.click());
+  });
   window.addEventListener('keydown', (e) => {
     if (e.target && /input|select|textarea/i.test(e.target.tagName)) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -3603,6 +3649,7 @@ function placeCharBox(r) {
   const [cx, cy, bw, bh] = r.rect;
   S.charBox = { rect: r.rect, canvas: r.canvas, k, ox, oy };
   const box = $('#cbox');
+  if (!box) return;
   box.style.left = (ox + (cx - bw / 2) * k) + 'px';
   box.style.top = (oy + (cy - bh / 2) * k) + 'px';
   box.style.width = Math.max(20, bw * k) + 'px';

@@ -355,6 +355,8 @@ select.clay-input { appearance: none; cursor: pointer;
              inset -2px -2px 5px rgba(124,63,88,.05);
 }
 .side-tool .clay-btn { padding: 6px 10px; font-size: 13px; }
+.side-tool .hint { cursor: pointer; user-select: none; }
+.side-tool .hint:hover { color: var(--clay-pink); }
 .side-tool .clay-switch { --w: 38px; --h: 22px; }
 .side-cover {
   background: linear-gradient(160deg, #fffafd, #fff4f9);
