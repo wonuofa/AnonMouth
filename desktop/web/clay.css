@@ -128,6 +128,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* 左栏的卡片不许被压扁：卷帘拉高后工作区变矮，卡片要整体滚动，
    而不是缩成只剩标题（以前会把参数区压成一条，看不到任何参数） */
 .col-left > .card { flex: 0 0 auto; }
+/* 素材卡顶部：两个导入入口常显（不随「展开/收起」折叠），放一起好找 */
+.asset-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.asset-actions .clay-btn { padding: 8px 12px; font-size: 12.5px; }
+.asset-note { margin: 7px 0 2px; }
 
 .col-left::-webkit-scrollbar { width: 10px; }
 .col-left::-webkit-scrollbar-thumb {

@@ -18,12 +18,11 @@
   <header class="topbar">
     <div class="brand">
       <h1 id="title">AnonMouth</h1>
-      <span class="ver">v3.16</span>
+      <span class="ver">v3.17</span>
     </div>
     <div class="top-actions">
       <button class="track-chip" id="cur-track" hidden title="点这里切换轨道">当前轨道：—</button>
       <span class="status-pill warn" id="status">素材未就绪</span>
-      <button class="clay-btn ghost" id="btn-manual" title="自动识别不动；逐个手动指定睁眼/闭眼立绘、各口型与变体文件">逐个手动导入</button>
       <button class="clay-btn" id="pick-folder">① 选择项目文件夹</button>
     </div>
   </header>
@@ -36,8 +35,12 @@
         <h2><span class="dot"></span>素材
           <span class="asset-sum" id="asset-sum"></span>
           <button class="clay-btn ghost small" id="asset-toggle" style="margin-left:auto">展开 ▾</button>
-          <button class="clay-btn small" id="pick-folder2" title="① 选择整个项目文件夹（推荐）">① 项目文件夹</button>
         </h2>
+        <div class="asset-actions">
+          <button class="clay-btn small" id="pick-folder2" title="① 选择整个项目文件夹（推荐）">① 选择项目文件夹</button>
+          <button class="clay-btn ghost small" id="btn-manual" title="自动识别不动；逐个手动指定睁眼/闭眼立绘、各口型与变体文件">逐个手动导入…</button>
+        </div>
+        <div class="hint asset-note">自动识别认不到立绘或口型？点「逐个手动导入」逐项指定，不用改文件名。</div>
         <div id="asset-body" class="collapsed">
         <div class="hint" style="margin-bottom:10px">
           整图切换：character.png + character_a/i/u/e/o.png；贴嘴模式：mouth/ 文件夹；
