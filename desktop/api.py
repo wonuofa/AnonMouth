@@ -107,16 +107,34 @@ def _schema():
 
 # ---------------------------------------------------------------- 设置读写
 
+def _merge_advanced(raw: dict | None) -> dict:
+    """默认值 + 已保存值。
+
+    旧版本（<=v3.17 候选）在全新环境里保存过不少空字符串（数字参数没默认值），
+    这些 "" 不能盖掉真实默认值——只有当默认本身就是空（如 pitch_center/span、
+    bg_image）时才保留空。用户主动填的非空值一律保留。
+    """
+    base = dict(_schema().defaults())
+    for k, v in (raw or {}).items():
+        if isinstance(v, str) and not v.strip() and str(base.get(k, "")).strip():
+            continue
+        if v is None and isinstance(base.get(k), (str, int, float, bool)):
+            continue
+        base[k] = v
+    return base
+
+
 def load_settings():
     if not SETTINGS.exists():
+        # 首次启动也要有完整默认值：否则参数面板输入框全是空白
+        STATE["advanced"] = _schema().defaults()
         return
     try:
         data = json.loads(SETTINGS.read_text(encoding="utf-8"))
     except Exception:
+        STATE["advanced"] = _schema().defaults()
         return
-    adv = dict(_schema().defaults())
-    adv.update(data.get("advanced") or {})
-    STATE["advanced"] = adv
+    STATE["advanced"] = _merge_advanced(data.get("advanced"))
     spec = data.get("spec") or {"mode": "overlay"}
     if spec.get("mouth") and Path(spec["mouth"]).is_file():
         spec["mouth"] = str(Path(spec["mouth"]).parent)
@@ -2306,9 +2324,7 @@ def open_project(path: str):
                          "只换扩展名不影响读取）"}
     if not isinstance(data, dict) or "spec" not in data:
         return {"ok": False, "error": "这不像本工具的工程文件（缺少 spec 字段）"}
-    adv = dict(_schema().defaults())
-    adv.update(data.get("advanced") or {})
-    STATE["advanced"] = adv
+    STATE["advanced"] = _merge_advanced(data.get("advanced"))
     STATE["spec"] = data.get("spec") or STATE["spec"]
     STATE["language"] = data.get("language") or "auto"
     STATE["format"] = data.get("format") or STATE["format"]

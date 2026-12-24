@@ -445,6 +445,30 @@ def main() -> int:
                                                     "mouths": {"closed": pick.get("closed")}}).get("ok"))
             api.set_spec({"character": str(a)})
             check("普通方式重选素材后清掉手动槽位", "manual" not in api.STATE["spec"])
+
+        # ⑬ 参数默认值（首次打开/旧设置缺键时输入框不能空白）
+        from desktop import schema as _schema
+        dfl = _schema.defaults()
+        need = ("breath", "breath_period", "breath_min_gap", "bounce_amp", "bounce_freq",
+                "bounce_decay", "bounce_squash", "bounce_squash_h", "bounce_lead",
+                "bounce_release", "bounce_bridge", "bounce_attack", "spin_period",
+                "kf_period", "kf_amp", "pulse_gain", "pulse_smooth", "cons_lead",
+                "glide_lead", "coda_close", "gap_thresh", "min_seg", "time_offset",
+                "time_scale", "variant_min_dur", "variant_switch_at", "mod_smooth",
+                "blink_min", "blink_max", "blink_dur", "fps", "mouth_scale",
+                "char_scale", "tail", "char_dx", "char_dy")
+        check("参数默认值齐全（数字框有默认值）",
+              all(str(dfl.get(k, "")).strip() for k in need)
+              and dfl.get("bounce_enabled") is True and dfl.get("mod_enabled") is True
+              and dfl.get("ask_overwrite") is True and dfl.get("breath_enabled") is True
+              and dfl.get("language") == "auto" and dfl.get("bg_style") == "深色",
+              f"缺: {[k for k in need if not str(dfl.get(k, '')).strip()][:5]}")
+        mg = api._merge_advanced({"cons_lead": "", "pitch_center": "", "fps": "24",
+                                  "mod_enabled": False, "bg_image": ""})
+        check("旧设置里的空串不覆盖默认值（用户改动仍保留）",
+              mg.get("cons_lead") == "0.07" and mg.get("pitch_center") == ""
+              and mg.get("fps") == "24" and mg.get("mod_enabled") is False
+              and mg.get("breath") == "0.006")
     finally:
         try:
             os.chdir(str(ROOT))

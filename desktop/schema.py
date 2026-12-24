@@ -146,7 +146,15 @@ GROUPS = [
 
 
 def defaults() -> dict:
+    """所有高级参数的默认值（与旧 Tk 原版 / gui.build_config 的回退值一致）。
+
+    注意：以前这里只给「布尔/下拉」放了空值，数字参数大量留空，只有部分
+    键写在下面的 update 里。结果新环境首次启动（没有 .lipsync_gui.json）或
+    旧设置里缺键时，界面输入框一片空白（实际渲染靠 gui.py 的 _num 回退，
+    但用户看不到数字，也不知道预设覆盖之外参数是多少）。这里补齐。
+    """
     d = {}
+    # 先把 schema 里出现的键全部置成安全默认（数值字段后面用具体默认覆盖）
     for g in GROUPS:
         for ln in g["lines"]:
             if ln["t"] in ("check", "select"):
@@ -156,19 +164,67 @@ def defaults() -> dict:
                     d[f["key"]] = ""
             elif ln["t"] == "inline":
                 for pt in ln["parts"]:
-                    if pt.get("t") == "select":
+                    if pt.get("t") == "select" and pt.get("key"):
                         d[pt["key"]] = ""
-    d.update({"dyn_enabled": True, "dyn_mouth": "0.35", "dyn_bounce": "0.5",
-              "dyn_smooth": "0.06", "mouth_scales": "{}",
-              "mod_links": '[{"src": "velocity", "target": "mouth", "gain": 0.35}, '
-                           '{"src": "velocity", "target": "bounce", "gain": 0.5}]',
-              "heat_enabled": False, "mouth_mirror": False,
-              "bg_color": "#18181c", "bg_image": "",
-              "bg_fit": "铺满", "bg_scale": "100", "bg_dx": "0", "bg_dy": "0",
-              "pitch_center": "", "pitch_span": "",
-              "fb_enabled": False, "fb_keep_random": True,
-              "fb_rise": "7", "fb_hold": "0.5", "fb_min_pitch": "0",
-              "fb_lookback": "1.5", "fb_lead": "0.04", "fb_release": "0.15",
-              "fb_max": "4", "fb_guard": "1",
-              "canvas_w": "0", "canvas_h": "0"})
+                    elif pt.get("key") and pt.get("label") and pt.get("t") not in (
+                            "label", "kf", "format", "bgcolor", "bgimage"):
+                        d[pt["key"]] = ""
+    d.update({
+        # ---- 动画 · 呼吸 ----
+        "breath_enabled": True, "breath_ground": True,
+        "breath": "0.006", "breath_period": "3.2", "breath_min_gap": "1.0",
+        # ---- 动画 · 说话弹跳 ----
+        "bounce_enabled": True, "bounce_ground": True,
+        "bounce_mode": "有音符时弹跳",
+        "bounce_amp": "6", "bounce_freq": "1", "bounce_decay": "0.01",
+        "bounce_squash": "0.02", "bounce_squash_h": "0.016",
+        "bounce_lead": "0.06", "bounce_release": "0.25",
+        "bounce_bridge": "0.4", "bounce_attack": "0.05",
+        # ---- 动画 · 陀螺转 ----
+        "spin_enabled": False, "spin_period": "3.0",
+        # ---- 动画 · 双关键帧 ----
+        "kf_enabled": False, "kf_ease": "ease_in_out",
+        "kf_period": "2.0", "kf_amp": "100",
+        # ---- 动画 · 音频响应 ----
+        "pulse_enabled": False, "pulse_target": "弹跳幅度",
+        "pulse_gain": "100", "pulse_smooth": "150",
+        # ---- 口型时序区 ----
+        "cons_lead": "0.07", "glide_lead": "0.09", "coda_close": "0.10",
+        "gap_thresh": "0.06", "min_seg": "0.025",
+        "time_offset": "0", "time_scale": "100",
+        "vowel_variant": False,
+        "variant_min_dur": "0.8", "variant_switch_at": "60",
+        # ---- 参数映射区 ----
+        "mod_enabled": True, "mod_smooth": "0.06",
+        "pitch_center": "", "pitch_span": "",
+        "mod_links": '[{"src": "velocity", "target": "mouth", "gain": 0.35}, '
+                     '{"src": "velocity", "target": "bounce", "gain": 0.5}]',
+        # ---- 动态响应（兼容旧参数，schema 面板里没有独立分组）----
+        "dyn_enabled": True, "dyn_mouth": "0.35", "dyn_bounce": "0.5",
+        "dyn_smooth": "0.06", "mouth_scales": "{}",
+        # ---- 眨眼设置区 ----
+        "blink_min": "2.0", "blink_max": "4.6", "blink_dur": "0.12",
+        "blink_random": True,
+        # ---- 发力闭眼（按音高）----
+        "fb_enabled": False, "fb_keep_random": True,
+        "fb_rise": "7", "fb_hold": "0.5", "fb_min_pitch": "0",
+        "fb_lookback": "1.5", "fb_lead": "0.04", "fb_release": "0.15",
+        "fb_max": "4", "fb_guard": "1",
+        # ---- 渲染高级区 ----
+        "fps": "30", "mouth_scale": "0.9", "char_scale": "0.9", "tail": "0.3",
+        "char_dx": "0", "char_dy": "0", "canvas_w": "0", "canvas_h": "0",
+        "mouth_stretch_x": "100", "mouth_stretch_y": "100",
+        "mouth_rotation": "0", "mouth_mirror": False,
+        "language": "auto", "bg_style": "深色",
+        "render_quality": "标准（快，推荐）",
+        "bg_color": "#18181c", "bg_image": "",
+        "bg_fit": "铺满", "bg_scale": "100", "bg_dx": "0", "bg_dy": "0",
+        "gpu": False, "ask_overwrite": True,
+        # ---- 热区/旧版本兼容键（不在当前面板，保留默认防止旧逻辑读空）----
+        "heat_enabled": False, "heat_min_dur": "6.0", "heat_gap": "0.5",
+        "heat_lead": "2.0", "heat_hold": "0.2", "heat_stretch": "25",
+        "heat_color_max": "70", "heat_release": "0.6", "heat_overshoot": "35",
+        "heat_stack_breath": False, "heat_stack_bounce": True,
+        "heat_stack_spin": True, "heat_stack_kf": True, "heat_stack_pulse": True,
+    })
     return d
