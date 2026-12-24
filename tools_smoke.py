@@ -562,6 +562,20 @@ def main() -> int:
             check("整图切换眨眼帧与原立绘位置/尺寸完全一致",
                   tuple(s_open[2:6]) == tuple(s_bl[2:6]),
                   f"open={s_open[2:6]} blink={s_bl[2:6]}")
+        # ⑯ 单独拖一张「睁眼张嘴X」整图（同组基础立绘还没到）不能 500 / 崩识别
+        lone_dir = tmp / "lone_drop"
+        lone_dir.mkdir(exist_ok=True)
+        lone = lone_dir / "teto睁眼张嘴U2.png"
+        Image.open(open_a).save(lone)
+        try:
+            r_lone = api.apply_group(str(lone))
+            check("单独拖一张张嘴整图按普通立绘处理（不当不完整组）",
+                  bool(r_lone.get("ok")) and r_lone.get("grouped") is False
+                  and r_lone.get("single") is True,
+                  str(r_lone.get("error") or r_lone)[:100])
+        except Exception as exc:
+            check("单独拖一张张嘴整图按普通立绘处理（不当不完整组）", False,
+                  f"抛异常：{type(exc).__name__}: {exc}")
         api.set_spec({"subtitle": None, "mode": "overlay"})
     finally:
         try:

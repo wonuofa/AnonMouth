@@ -37,7 +37,15 @@ async function api(fn, args = {}) {
     return { ok: false, error: '后台已断开' };
   }
   if (!r.ok) {
-    backendGone();
+    // HTTP 4xx/5xx 只说明「这次接口调用抛错了」，后端进程本身还活着：
+    // 把后端返回的 error 原样透出，绝不能置 BACKEND_DEAD 把整个界面锁死
+    // （以前一次 500 就永久显示「后台已断开」、所有按钮禁用，只能重开）。
+    try {
+      const j = await r.json();
+      if (j && typeof j === 'object') {
+        return Object.assign({ ok: false }, j, { ok: false });
+      }
+    } catch (e) { }
     return { ok: false, error: '后台返回 ' + r.status };
   }
   try {
@@ -3531,6 +3539,9 @@ async function handleDrop(files) {
     log('拖文件夹在浏览器壳里拿不到完整路径，请点「选择项目文件夹」');
     return;
   }
+  // 第一步：整批全部上传完。一次拖 15 张整图时如果上传一张就立刻 group_from_file，
+  // 最先到的是「睁眼张嘴X」而没有基础立绘，会被当成不完整组甚至把识别弄崩。
+  const batch = [];
   for (const f of files) {
     const ext = ('.' + (f.name.split('.').pop() || '')).toLowerCase();
     const kind = EXT_KIND[ext];
@@ -3538,7 +3549,12 @@ async function handleDrop(files) {
     log('导入 ' + f.name + `（${(f.size / 1048576).toFixed(1)} MB）…`);
     const up = await uploadFile(f);
     if (!up.ok) { log('导入失败：' + (up.error || '')); setStatus('导入失败', 'bad'); continue; }
-    setStatus('素材就绪');
+    batch.push({ f, kind, up });
+  }
+  if (!batch.length) return;
+  setStatus('素材就绪');
+  // 第二步：全部落盘后再逐个套用识别（此时同组 15 张都在 .uploads 里，一次就能认全）
+  for (const { f, kind, up } of batch) {
     if (kind === 'image') {
       const stem = f.name.replace(/\.[^.]+$/, '');
       // ① 预览帧（浏览器拖预览图产生的 frame.jpg）：直接拒绝，别动任何槽位

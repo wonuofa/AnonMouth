@@ -454,6 +454,10 @@ def apply_group(path: str):
                 "mouth_only": True, "mouth_count": shapes}
 
     g = group_from_file(path)
+    if g and not g.get("character"):
+        # 只凑到同组的「张嘴」图、还没有基础立绘（如一次拖多张时先处理到睁眼张嘴X）：
+        # 不算完整组，按普通单张处理；等整组齐了后面对 apply_group 会认成 swap
+        g = None
     if not g:
         # 没有配成套的整图：这就是一张普通立绘，必须退回贴嘴模式。
         # 以前只改 character、没清 full_shapes，整图切换的旧角色会继续生效，
