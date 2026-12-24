@@ -167,7 +167,7 @@ AnonMouth（原「自动配口型」）从 **2026-10-08** 起步到 **2026-12-24
 - 前端 `api()` 以前只要 HTTP 非 2xx 就 `backendGone()`：置永久 `BACKEND_DEAD=true`、禁用所有按钮、显示「后台已断开」，之后连正常接口也全部拒绝（所以反复开关都没用，只能重开）。现在 HTTP 4xx/5xx 只透出后端 JSON 里的 error（返回 `{ok:false,error}`），不再判死；只有真正网络失败/响应体损坏才 `backendGone()`。
 - 后端 `apply_group`：`group_from_file` 返回的组若缺 `character`（不完整组）按普通单张立绘处理（`grouped:false, single:true`），不再抛异常。
 - 前端 `handleDrop`：改为**整批先全部上传完，再逐个套用识别**，避免整组素材只到零星几张时被误判。
-- 验证：用用户 v3.22 的整图素材（15 张命名集合）在 Playwright 里一次构造 File 数组调用 `handleDrop`：全部上传后 `mode=swap`、`full_shapes 11`、`closed_eye_shapes 11`、基础立绘正确、无 500、无 JS 报错；拦截 `/api/call` 返回 500 JSON 时 `api('meta')` 返回该错误但 `BACKEND_DEAD=false` 且下一个请求正常。`tools_smoke.py` 加 1 项（单独拖张嘴整图按单张处理不抛异常）→ **77 项全过**。
+- 验证：用用户 v3.22 的整图素材（15 张命名集合）在 Playwright 里一次构造 File 数组调用 `handleDrop`：全部上传后 `mode=swap`、`full_shapes 11`、`closed_eye_shapes 11`、基础立绘正确、无 500、无 JS 报错；拦截 `/api/call` 返回 500 JSON 时 `api('meta')` 返回该错误但 `BACKEND_DEAD=false` 且下一个请求正常。`tools_smoke.py` 加 1 项（单独拖张嘴整图按单张处理不抛异常）→ **77 项全过**。 已推送 GitHub（commit `f02ecd0`、tag `v3.23`、Release v3.23 上传 zip，v3.16 标旧版）；官网百度网盘按钮同步换成 v3.23 新分享链接 `https://pan.baidu.com/s/1S9KWSPklB9lqSybE255Qpw?pwd=krsk`（提取码 `krsk`）。
 ---
 
 ## 附：Git 标签与发布对照

@@ -9,7 +9,7 @@
 
 ## 0. 下载与打开
 
-- **下载**：百度网盘 https://pan.baidu.com/s/1tecyiQdNB5Cb2zpF4I7Tug?pwd=krsk （提取码 `krsk`）；或 GitHub Releases 的 `AnonMouth_v3.16_win64.zip`（约 64 MB）。
+- **下载**：百度网盘 https://pan.baidu.com/s/1S9KWSPklB9lqSybE255Qpw?pwd=krsk （提取码 `krsk`）；或 GitHub Releases 的 `AnonMouth_v3.23_win64.zip`（约 64 MB）。
 - **解压**：把 zip **先解压再运行**，得到 `AnonMouth.exe`、`使用说明.txt`、`发布说明.md`。把解压出来的文件夹放在桌面或 D 盘等普通位置，**不要放 `C:\Program Files`**（只读目录写不了设置和日志）。
 - **第一次双击遇到 Windows 提示「已保护你的电脑 / 未知发布者」**：点「更多信息」→「仍要运行」。这是 PyInstaller 单文件包没买代码签名证书时的常见提示；软件完全离线运行，不上传素材。
 - 双击后会打开一个**没有地址栏的窗口**，那就是 AnonMouth 界面（1–2 秒内出来；第一次启动稍慢属正常）。
@@ -145,7 +145,7 @@
 - 只支持 Windows 10 / 11 64 位（打包 exe）。Mac 不能直接运行；不想装 Python 就用发布包，不需要装任何运行环境。
 
 ### Q12. 百度网盘提取码 / GitHub 很慢怎么办？
-- 百度网盘：链接 https://pan.baidu.com/s/1tecyiQdNB5Cb2zpF4I7Tug?pwd=krsk ，提取码 `krsk`；下不动换 GitHub Releases 的 v3.23 zip（约 64 MB）；反之亦然。
+- 百度网盘：链接 https://pan.baidu.com/s/1S9KWSPklB9lqSybE255Qpw?pwd=krsk ，提取码 `krsk`；下不动换 GitHub Releases 的 v3.23 zip（约 64 MB）；反之亦然。
 - 官网 https://wonuofa.github.io/AnonMouth/ 如果打不开（GitHub Pages 国内时好时坏），直接去 B 站视频简介或置顶评论拿网盘链接。
 
 ### Q13. 软件出 bug 怎么反馈？
@@ -177,10 +177,10 @@
 - 视频简介模板：
 
 ```
-AnonMouth v3.13｜自动对口型动画工具（立绘 / 手书 / 解说）
+AnonMouth v3.23｜自动对口型动画工具（立绘 / 手书 / 解说）
 一张立绘 + 一套口型图 + 乐谱 / 字幕 / 台词文本，直接出逐帧口型；不用建模、不用逐 K 嘴。
 Windows 10/11 64 位，免装 Python，完全离线。
-百度网盘：https://pan.baidu.com/s/1tecyiQdNB5Cb2zpF4I7Tug?pwd=krsk 提取码：krsk
+百度网盘：https://pan.baidu.com/s/1S9KWSPklB9lqSybE255Qpw?pwd=krsk 提取码：krsk
 官网：https://wonuofa.github.io/AnonMouth/ （国内偶尔打不开就直接用网盘）
 GitHub：https://github.com/wonuofa/AnonMouth
 素材准备说明 / 常见问题：见官网文档区与压缩包内使用说明
