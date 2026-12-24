@@ -412,16 +412,6 @@ function renderParams() {
             };
             lab.append(sw, el('span', null, pt.label));
             r.appendChild(lab);
-          } else if (pt.t === 'kf') {
-            ['a', 'b'].forEach((k) => {
-              const b = el('button', 'clay-btn ghost small',
-                           k === 'a' ? '设为A关键帧' : '设为B关键帧');
-              b.onclick = () => setKfPose(k);
-              r.appendChild(b);
-            });
-            const c = el('button', 'clay-btn ghost small', '清除关键帧');
-            c.onclick = clearKfPose;
-            r.appendChild(c);
           } else if (pt.t === 'format') {
             r.appendChild(formatSelect());
           } else if (pt.t === 'bgcolor') {
@@ -650,23 +640,6 @@ function applySuggestions(kv) {
   }
   scheduleApply(true);
   log('已套用建议值：' + bits.join('，'));
-}
-
-function setKfPose(which) {
-  S.kfPose = S.kfPose || { a: null, b: null };
-  S.kfPose[which] = [Number(S.adv.char_dx) || 0, Number(S.adv.char_dy) || 0,
-                     Number(S.adv.char_scale) || 0.9, Number(S.adv.char_scale) || 0.9];
-  S.adv[`kf_${which}`] = JSON.stringify(S.kfPose[which]);
-  log(`已把当前立绘姿态设为 ${which.toUpperCase()} 关键帧`);
-  scheduleApply(true);
-}
-
-function clearKfPose() {
-  S.kfPose = { a: null, b: null };
-  S.adv.kf_a = '';
-  S.adv.kf_b = '';
-  log('已清除关键帧姿态');
-  scheduleApply(true);
 }
 
 function scheduleApply(immediate = false) {

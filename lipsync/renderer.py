@@ -579,7 +579,6 @@ def _speech_bounce(cfg: dict, t: float, runs: list[tuple[float, float]]) -> tupl
 # 缩放类动画优先级表（高 → 低）。呼吸只在没有任何更高优先级缩放动画时生效。
 # 以后加新的缩放动画只需往这张表里插一行。
 _SCALE_ANIM_PRIORITY: tuple[tuple[str, str], ...] = (
-    ("keyframe", "双关键帧自定义动画（A/B 姿态补间）"),
     ("audio_pulse", "音频响应缩放（RMS 包络驱动）"),
     ("spin", "陀螺转：绕 Y 轴持续旋转，水平宽度周期性压缩"),
 )
@@ -642,53 +641,6 @@ def _spin_phase_audio(cfg: dict, t: float, period: float) -> float:
     frac = x - idx
     turns = cum[idx] + (cum[idx + 1] - cum[idx]) * frac
     return 2.0 * math.pi * turns
-
-
-# ============================================================================
-# 双关键帧自定义动画（A/B 姿态循环补间）
-# ============================================================================
-
-_KF_EASE = {
-    "linear": lambda u: u,
-    "ease_in_out": lambda u: u * u * (3.0 - 2.0 * u),
-    "ease_out": lambda u: 1.0 - (1.0 - u) ** 2,
-}
-
-
-def _keyframe_transform(cfg: dict, t: float) -> tuple[float, float, float, float]:
-    """双关键帧动画：返回 (dx, dy, sx_f, sy_f)。
-
-    A/B 两个姿态 (dx,dy,sx,sy) 之间按周期做 A→B→A 循环补间：
-    - period：一个循环的秒数；
-    - ease：linear / ease_in_out / ease_out；
-    - amp：幅度 0~2（1=完整 A→B，0.5=半程）；
-    - 只设 A 时，B 视为初始姿态（A→初始 往返）。
-    预览拖柄正在调整时用 _pose_override（直接套用当前姿态，不参与补间）。
-    """
-    kf = cfg["character"].get("keyframe") or {}
-    if not kf.get("enabled"):
-        return 0.0, 0.0, 1.0, 1.0
-    pose = kf.get("_pose_override")
-    if pose is not None:
-        dx, dy, sx, sy = pose
-        return dx, dy, sx, sy
-    a = kf.get("a")
-    if not a:
-        return 0.0, 0.0, 1.0, 1.0
-    b = kf.get("b") or [0.0, 0.0, 1.0, 1.0]
-    period = max(0.2, float(kf.get("period", 2.0)))
-    ease = _KF_EASE.get(kf.get("ease", "ease_in_out"), _KF_EASE["ease_in_out"])
-    amp = max(0.0, float(kf.get("amp", 1.0)))
-
-    p = (t / period) % 1.0
-    u = p * 2.0 if p < 0.5 else 2.0 - 2.0 * p   # 三角波：A→B→A
-    u = ease(u)
-
-    dx = (a[0] + (b[0] - a[0]) * u) * amp
-    dy = (a[1] + (b[1] - a[1]) * u) * amp
-    sx = 1.0 + ((a[2] + (b[2] - a[2]) * u) - 1.0) * amp
-    sy = 1.0 + ((a[3] + (b[3] - a[3]) * u) - 1.0) * amp
-    return dx, dy, sx, sy
 
 
 def _audio_pulse_value(cfg: dict, t: float) -> float | None:
@@ -887,8 +839,6 @@ def plan_frame(
     bsx = 1.0 + (bsx - 1.0) * bf
     # 陀螺转：绕 Y 轴旋转（sx 压缩 + 过半圈镜像）
     spin_sx, spin_flip = _spin_transform(cfg, t, mods.get("spin", 1.0))
-    # 双关键帧：A/B 姿态补间（dx/dy/sx/sy 四通道）
-    kf_dx, kf_dy, kf_sx, kf_sy = _keyframe_transform(cfg, t)
     # 音频响应缩放：RMS 包络 → 整体缩放
     pulse = _audio_pulse_factor(cfg, t)
 
@@ -933,10 +883,6 @@ def plan_frame(
     bsy = _hold(bsy, "stack_bounce", 1.0)
     bsx = _hold(bsx, "stack_bounce", 1.0)
     spin_sx = _hold(spin_sx, "stack_spin", 1.0)
-    kf_dx = _hold(kf_dx, "stack_keyframe", 0.0)
-    kf_dy = _hold(kf_dy, "stack_keyframe", 0.0)
-    kf_sx = _hold(kf_sx, "stack_keyframe", 1.0)
-    kf_sy = _hold(kf_sy, "stack_keyframe", 1.0)
     pulse = _hold(pulse, "stack_pulse", 1.0)
 
     # 参数映射：呼吸幅度、整体缩放（放在 s 上，脚底锚点也会跟着走）
@@ -957,12 +903,11 @@ def plan_frame(
 
     # 通道归属（正交叠加，互不覆盖）：
     #   弹跳 → dy/sy(bsy)/sx(bsx)；陀螺转 → sx(spin_sx)/flip；
-    #   双关键帧 → dx/dy/sx/sy(kf_*)；音频响应 → 整体缩放(pulse)；呼吸 → s（最低权重）
+    #   音频响应 → 整体缩放(pulse)；呼吸 → s（最低权重）
     #   红温 → sx 额外乘 (1+heat_sx)，颜色通道单独处理
-    sx = s * bsx * spin_sx * kf_sx * pulse * (1.0 + heat_sx)
-    sy = s * bsy * kf_sy * pulse
-    dy = bdy + kf_dy
-    cx = cx + kf_dx
+    sx = s * bsx * spin_sx * pulse * (1.0 + heat_sx)
+    sy = s * bsy * pulse
+    dy = bdy
 
     # 脚底基准线：固定地面时用"无呼吸"的基础缩放计算，保证呼吸时脚也不动
     bottom = cy + char_h * (s_base if ground else s) / 2.0
@@ -1234,7 +1179,6 @@ MOUTH_EXPORT_EFFECTS = (
     ("breath", "呼吸缩放"),
     ("bounce", "说话弹跳（含挤压）"),
     ("spin", "陀螺转 / 转身"),
-    ("keyframe", "双关键帧姿态"),
     ("pulse", "音频响应"),
     ("mod", "参数映射（力度/张力→动画）"),
     ("vowel", "同元音变体（长音换口型）"),
@@ -1256,8 +1200,6 @@ def apply_export_effects(cfg: dict, disable) -> dict:
         ch.setdefault("speech_bounce", {})["enabled"] = False
     if "spin" in dis:
         ch.setdefault("spin", {})["enabled"] = False
-    if "keyframe" in dis:
-        ch.setdefault("keyframe", {})["enabled"] = False
     if "pulse" in dis:
         ch.setdefault("audio_pulse", {})["enabled"] = False
     if "mod" in dis:

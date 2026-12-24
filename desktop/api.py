@@ -115,7 +115,12 @@ def _merge_advanced(raw: dict | None) -> dict:
     bg_image）时才保留空。用户主动填的非空值一律保留。
     """
     base = dict(_schema().defaults())
+    # 已移除功能（双关键帧）的旧键：直接丢弃，别让旧值再进构建/界面
+    for k in ("kf_enabled", "kf_period", "kf_ease", "kf_amp", "kf_a", "kf_b"):
+        base.pop(k, None)
     for k, v in (raw or {}).items():
+        if k in ("kf_enabled", "kf_period", "kf_ease", "kf_amp", "kf_a", "kf_b"):
+            continue
         if isinstance(v, str) and not v.strip() and str(base.get(k, "")).strip():
             continue
         if v is None and isinstance(base.get(k), (str, int, float, bool)):
@@ -1737,9 +1742,6 @@ def mouth_export_info(disable=None):
         {"key": "spin", "label": "陀螺转 / 转身",
          "on": _flag(adv.get("spin_enabled"), False),
          "detail": "周期 %ss" % _adv_num(adv, "spin_period", 3.0)},
-        {"key": "keyframe", "label": "双关键帧姿态",
-         "on": _flag(adv.get("kf_enabled"), False),
-         "detail": "幅度 %s%%" % _adv_num(adv, "kf_amp", 6)},
         {"key": "pulse", "label": "音频响应",
          "on": _flag(adv.get("pulse_enabled"), False),
          "detail": "增益 %s%% · 目标 %s" % (

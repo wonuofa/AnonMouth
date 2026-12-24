@@ -73,15 +73,6 @@ DEFAULT_CONFIG = {
             "enabled": False,
             "period": 3.0,         # 转一圈的秒数
         },
-        # 双关键帧自定义动画：A/B 两个姿态（dx,dy,sx,sy）之间按周期循环补间
-        "keyframe": {
-            "enabled": False,
-            "period": 2.0,         # A→B→A 一个循环的秒数
-            "ease": "ease_in_out", # linear / ease_in_out / ease_out
-            "amp": 1.0,            # 幅度 0~2（1 = 完整 A→B）
-            "a": None,             # [dx, dy, sx, sy]（画布像素与倍率）
-            "b": None,
-        },
         # 音频响应：RMS 包络驱动动画参数（音量越大，倍率越高）
         "audio_pulse": {
             "enabled": False,
@@ -104,7 +95,6 @@ DEFAULT_CONFIG = {
             "stack_breath": False,
             "stack_bounce": True,
             "stack_spin": True,
-            "stack_keyframe": True,
             "stack_pulse": True,
         },
     },

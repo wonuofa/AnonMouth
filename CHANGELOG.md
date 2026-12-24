@@ -142,6 +142,11 @@ AnonMouth（原「自动配口型」）从 **2026-10-08** 起步到 **2026-12-24
 - **修复新环境参数面板数字框空白**：`desktop/schema.py` 的 `defaults()` 补齐 98 个键的完整默认（口型时序 0.07/0.09/0.10/0.06/0.025/0/100、映射平滑 0.06、眨眼 2.0/4.6/0.12、fps 30、嘴/立绘缩放 0.9、结尾留白 0.3、嘴拉伸 100/100、旋转 0 等；开关与下拉默认同步；仅音高基准/跨度保留留空=自动）。
 - `desktop/api.py` 新增 `_merge_advanced()`：无设置文件也先装默认；旧设置里的 `""`/None 不覆盖非空默认，用户非空修改仍保留；`open_project()` 同步使用。
 - `tools_smoke.py` 加默认值/空串合并 2 项 → 66 项全过；Playwright 实测全新与旧设置（用户 v3.17 的 6 键）界面全部回填；打包 exe 复测。
+
+## 2026-12-25 · v3.19（候选，待测试后发布）
+- **移除「双关键帧」功能**：根因是粘土版前端把 kf_a/kf_b 存成 JSON 字符串，`gui.build_config` 把字符串逐字符转 float → `ValueError: could not convert string to float: '['`；旧 Tk 直传 list 未暴露。按用户决定不做修复直接删除：schema 分组/默认键、app.js 按钮与函数、build_config 解析、renderer 动画通道、只导嘴效果项、PRESET_KEYS 全部清理；`_merge_advanced` 丢弃旧设置 kf_* 键。
+- 参数面板 10 组 → 9 组（68 项）；只导嘴效果 9 → 8 项；README/官网/使用说明/草稿同步 removed。
+- 验证：用户 v3.18 旧设置（含 kf_enabled/kf_a）加载后不再报错、可正常出帧；`tools_smoke` 68 项全过。
 ---
 
 ## 附：Git 标签与发布对照

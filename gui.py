@@ -739,20 +739,9 @@ def apply_advanced(cfg: dict, adv: dict, factor: float) -> None:
     ht["color_max"] = _num(adv.get("heat_color_max"), 70.0, float, 0, 100) / 100.0
     ht["release"] = _num(adv.get("heat_release"), 0.6, float, 0.1, 5.0)
     ht["overshoot"] = _num(adv.get("heat_overshoot"), 35.0, float, 0, 100) / 100.0
-    for _k in ("breath", "bounce", "spin", "keyframe", "pulse"):
+    for _k in ("breath", "bounce", "spin", "pulse"):
         # 呼吸默认让位，其余默认照常叠加
         ht[f"stack_{_k}"] = bool(adv.get(f"heat_stack_{_k}", _k != "breath"))
-
-    kf = cfg["character"].setdefault("keyframe", {})
-    kf["enabled"] = bool(adv.get("kf_enabled", False))
-    kf["period"] = _num(adv.get("kf_period"), 2.0, float, 0.5, 10.0)
-    kf["ease"] = adv.get("kf_ease") if adv.get("kf_ease") in (
-        "linear", "ease_in_out", "ease_out") else "ease_in_out"
-    kf["amp"] = _num(adv.get("kf_amp"), 100.0, float, 0, 200) / 100.0
-    # 关键帧姿态（dx/dy 为当前画布坐标系像素，不随 factor 二次缩放）
-    for k in ("a", "b"):
-        pose = adv.get(f"kf_{k}")
-        kf[k] = [float(x) for x in pose] if pose else None
 
     ap = cfg["character"].setdefault("audio_pulse", {})
     ap["enabled"] = bool(adv.get("pulse_enabled", False))
@@ -1729,7 +1718,6 @@ PRESET_KEYS = [
     "bounce_ground", "bounce_lead", "bounce_release", "bounce_bridge", "bounce_attack",
     "bounce_mode", "bounce_squash_h",
     "spin_enabled", "spin_period",
-    "kf_enabled", "kf_period", "kf_ease", "kf_amp",
     "pulse_enabled", "pulse_target", "pulse_gain", "pulse_smooth",
     "dyn_enabled", "dyn_mouth", "dyn_bounce", "dyn_smooth",
     "mod_enabled", "mod_links", "mod_smooth",

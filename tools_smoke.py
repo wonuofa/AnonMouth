@@ -167,8 +167,10 @@ def main() -> int:
         from lipsync import renderer as _rd
         mi = api.mouth_export_info()
         check("只导出嘴可用", mi.get("available") is True, str(mi.get("reason") or "")[:60])
-        check("效果清单 9 项", len(mi.get("effects") or []) == 9,
-              str(len(mi.get("effects") or [])))
+        _fx_keys = [e.get("key") for e in (mi.get("effects") or [])]
+        check("效果清单 8 项（双关键帧已移除）",
+              len(_fx_keys) == 8 and "keyframe" not in _fx_keys,
+              str(_fx_keys))
         crop = mi.get("crop")
         check("裁切窗口在画布内",
               bool(crop) and crop[0] >= 0 and crop[1] >= 0
@@ -452,7 +454,7 @@ def main() -> int:
         need = ("breath", "breath_period", "breath_min_gap", "bounce_amp", "bounce_freq",
                 "bounce_decay", "bounce_squash", "bounce_squash_h", "bounce_lead",
                 "bounce_release", "bounce_bridge", "bounce_attack", "spin_period",
-                "kf_period", "kf_amp", "pulse_gain", "pulse_smooth", "cons_lead",
+                "pulse_gain", "pulse_smooth", "cons_lead",
                 "glide_lead", "coda_close", "gap_thresh", "min_seg", "time_offset",
                 "time_scale", "variant_min_dur", "variant_switch_at", "mod_smooth",
                 "blink_min", "blink_max", "blink_dur", "fps", "mouth_scale",
@@ -469,6 +471,18 @@ def main() -> int:
               mg.get("cons_lead") == "0.07" and mg.get("pitch_center") == ""
               and mg.get("fps") == "24" and mg.get("mod_enabled") is False
               and mg.get("breath") == "0.006")
+
+        mg2 = api._merge_advanced({"kf_enabled": True, "kf_a": "[0,0,0.9,0.9]",
+                                   "fps": "24"})
+        check("旧双关键帧键读取时被丢弃",
+              all(k not in mg2 for k in ("kf_enabled", "kf_period", "kf_ease",
+                                         "kf_amp", "kf_a", "kf_b"))
+              and mg2.get("fps") == "24")
+        api.STATE["advanced"]["kf_enabled"] = True
+        api.STATE["advanced"]["kf_a"] = "[0,0,0.9,0.9]"
+        bld_kf = api.build(force=True)
+        check("旧双关键帧设置不会再让构建报错", "error" not in bld_kf,
+              str(bld_kf.get("error") or ""))
     finally:
         try:
             os.chdir(str(ROOT))

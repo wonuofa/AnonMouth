@@ -49,16 +49,6 @@ GROUPS = [
         _check("spin_enabled", "启用陀螺转（绕垂直轴持续旋转，背面自动镜像）"),
         _row(_f("spin_period", "陀螺转周期(秒)")),
     ]},
-    {"title": "动画 · 双关键帧", "icon": "◆", "lines": [
-        _check("kf_enabled", "启用双关键帧动画（在右侧预览画面上拖立绘调姿态）"),
-        {"t": "inline", "parts": [
-            {"t": "label", "text": "缓动："},
-            _select("kf_ease", "", [["linear", "linear"], ["ease_in_out", "ease_in_out"],
-                                    ["ease_out", "ease_out"]], 11),
-            {"t": "kf"},
-        ]},
-        _row(_f("kf_period", "关键帧周期(秒)"), _f("kf_amp", "关键帧幅度(%)")),
-    ]},
     {"title": "动画 · 音频响应", "icon": "♫", "lines": [
         _check("pulse_enabled", "启用音频响应（音量越大，目标动画越强；需选音频文件）"),
         {"t": "inline", "parts": [
@@ -182,9 +172,6 @@ def defaults() -> dict:
         "bounce_bridge": "0.4", "bounce_attack": "0.05",
         # ---- 动画 · 陀螺转 ----
         "spin_enabled": False, "spin_period": "3.0",
-        # ---- 动画 · 双关键帧 ----
-        "kf_enabled": False, "kf_ease": "ease_in_out",
-        "kf_period": "2.0", "kf_amp": "100",
         # ---- 动画 · 音频响应 ----
         "pulse_enabled": False, "pulse_target": "弹跳幅度",
         "pulse_gain": "100", "pulse_smooth": "150",
